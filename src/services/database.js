@@ -262,7 +262,6 @@ export async function updateProduct(id, product) {
     ...product,
     stock: totalStock,
     inventory: totalStock,
-    stock: totalStock,
     price: Number(product.price || 0),
     discount_price: product.discount_price ? Number(product.discount_price) : null,
     image_url: processedImageUrl || targetImage,

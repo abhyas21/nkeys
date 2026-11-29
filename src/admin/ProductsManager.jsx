@@ -235,6 +235,11 @@ export default function ProductsManager() {
       if (addToast) addToast("Please select a category");
       return;
     }
+    const stockQuantity = Number(formData.stock);
+    if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
+      if (addToast) addToast("Stock Quantity must be a whole number greater than or equal to zero");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -243,8 +248,8 @@ export default function ProductsManager() {
         description: formData.description.trim(),
         price: parseFloat(formData.price) || 0,
         discount_price: formData.discount_price ? parseFloat(formData.discount_price) : null,
-        stock: parseInt(formData.stock, 10) || 0,
-        inventory: parseInt(formData.stock, 10) || 0,
+        stock: stockQuantity,
+        inventory: stockQuantity,
         category_id: formData.category_id,
         image_url: formData.images[0] || "/hero-keychain.svg",
         gallery: formData.images
@@ -369,32 +374,15 @@ export default function ProductsManager() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[['sku','SKU'], ['cost_price','Cost Price'], ['low_stock_threshold','Low Stock Alert'], ['weight_grams','Weight (grams)'], ['length','Length'], ['width','Width'], ['height','Height'], ['thickness','Thickness']].map(([key, label]) => (
-              <label key={key} className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">{label}</span><input type={key === 'sku' ? 'text' : 'number'} min={key === 'sku' ? undefined : '0'} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
+            {[['sku','SKU'], ['cost_price','Cost Price'], ['stock','Stock Quantity'], ['low_stock_threshold','Low Stock Alert'], ['weight_grams','Weight (grams)'], ['length','Length'], ['width','Width'], ['height','Height'], ['thickness','Thickness']].map(([key, label]) => (
+              <label key={key} className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">{label}{key === 'stock' ? ' *' : ''}</span><input type={key === 'sku' ? 'text' : 'number'} min={key === 'sku' ? undefined : '0'} step={key === 'sku' || key === 'stock' || key === 'low_stock_threshold' ? '1' : 'any'} required={key === 'stock'} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
             ))}
             <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Material</span><input value={formData.material} onChange={(e) => setFormData({ ...formData, material: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
           </div>
 
           <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Specifications</span><textarea rows={4} value={formData.specifications} onChange={(e) => setFormData({ ...formData, specifications: e.target.value })} placeholder="Color: Black\nFinish: Matte" className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /><span className="mt-1 block text-[11px] text-stone-400">One `Name: Value` specification per line.</span></label>
 
-          {/* Clean Row: Total Stock Quantity & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Total Stock Quantity */}
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
-                Total Stock Quantity *
-              </label>
-              <input
-                type="number"
-                required
-                min="0"
-                value={formData.stock}
-                onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
-                placeholder="0"
-                className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57] transition shadow-xs"
-              />
-            </div>
-
             {/* Category Dropdown with Arrow & + Add New Category Trigger */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
