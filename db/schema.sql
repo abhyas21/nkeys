@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS public.product_images (
 
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0);
 UPDATE public.products SET stock = COALESCE(stock_d, 0) + COALESCE(stock_k, 0) WHERE stock = 0 AND (COALESCE(stock_d, 0) + COALESCE(stock_k, 0)) > 0;
+UPDATE public.products SET stock_d = stock WHERE stock_d = 0 AND stock_k = 0 AND stock > 0;
 
 -- 5. Cart Table
 CREATE TABLE IF NOT EXISTS public.cart (
@@ -123,7 +124,11 @@ CREATE TABLE IF NOT EXISTS public.order_items (
 );
 
 ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS product_name TEXT;
+ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT 'D' CHECK (pattern IN ('D', 'K'));
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.cart ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT 'D' CHECK (pattern IN ('D', 'K'));
+ALTER TABLE public.cart DROP CONSTRAINT IF EXISTS cart_user_id_product_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS cart_user_product_pattern_key ON public.cart (user_id, product_id, pattern);
 
 CREATE TABLE IF NOT EXISTS public.review_entries (
   id TEXT PRIMARY KEY,
@@ -270,23 +275,30 @@ DECLARE
   requested_qty INTEGER;
   product_name TEXT;
   unit_price NUMERIC(10,2);
+  selected_pattern TEXT;
   calculated_subtotal NUMERIC(10,2) := 0;
   delivery NUMERIC(10,2) := 60;
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Authentication required'; END IF;
   FOR item IN SELECT * FROM jsonb_array_elements(items_payload) LOOP
     requested_qty := (item->>'quantity')::INTEGER;
+    selected_pattern := UPPER(COALESCE(item->>'pattern', 'D'));
     IF requested_qty IS NULL OR requested_qty <= 0 THEN RAISE EXCEPTION 'Invalid quantity for product %', item->>'product_id'; END IF;
+    IF selected_pattern NOT IN ('D', 'K') THEN RAISE EXCEPTION 'Invalid pattern for product %', item->>'product_id'; END IF;
     SELECT * INTO product_row FROM public.products WHERE id = item->>'product_id' AND is_active = true FOR UPDATE;
-    IF NOT FOUND OR product_row.stock < requested_qty THEN RAISE EXCEPTION 'Insufficient stock for product %', item->>'product_id'; END IF;
+    IF NOT FOUND OR (CASE WHEN selected_pattern = 'D' THEN product_row.stock_d ELSE product_row.stock_k END) < requested_qty THEN RAISE EXCEPTION 'Insufficient % pattern stock for product %', selected_pattern, item->>'product_id'; END IF;
     calculated_subtotal := calculated_subtotal + (COALESCE(product_row.discount_price, product_row.price) * requested_qty);
-    UPDATE public.products SET stock = stock - requested_qty, updated_at = NOW() WHERE id = product_row.id;
+    IF selected_pattern = 'D' THEN
+      UPDATE public.products SET stock_d = stock_d - requested_qty, stock = (stock_d - requested_qty) + stock_k, updated_at = NOW() WHERE id = product_row.id;
+    ELSE
+      UPDATE public.products SET stock_k = stock_k - requested_qty, stock = stock_d + (stock_k - requested_qty), updated_at = NOW() WHERE id = product_row.id;
+    END IF;
   END LOOP;
   INSERT INTO public.orders (id, user_id, user_email, full_name, phone, alt_phone, state, district, city_village, postal_code, street_1, street_2, house_number, subtotal, delivery_charge, total_amount, status, payment_method, payment_status)
   VALUES (order_payload->>'id', auth.uid(), (SELECT email FROM auth.users WHERE id = auth.uid()), order_payload->>'full_name', order_payload->>'phone', order_payload->>'alt_phone', order_payload->>'state', order_payload->>'district', order_payload->>'city_village', order_payload->>'postal_code', order_payload->>'street_1', order_payload->>'street_2', order_payload->>'house_number', calculated_subtotal, delivery, calculated_subtotal + delivery, 'PENDING PAYMENT', order_payload->>'payment_method', 'Pending') RETURNING * INTO order_row;
   FOR item IN SELECT * FROM jsonb_array_elements(items_payload) LOOP
     SELECT name, COALESCE(discount_price, price) INTO product_name, unit_price FROM public.products WHERE id = item->>'product_id';
-    INSERT INTO public.order_items (id, order_id, product_id, product_name, quantity, price) VALUES (item->>'id', order_row.id, item->>'product_id', product_name, (item->>'quantity')::INTEGER, unit_price);
+    INSERT INTO public.order_items (id, order_id, product_id, product_name, quantity, price, pattern) VALUES (item->>'id', order_row.id, item->>'product_id', product_name, (item->>'quantity')::INTEGER, unit_price, UPPER(COALESCE(item->>'pattern', 'D')));
   END LOOP;
   RETURN order_row;
 END;
@@ -303,8 +315,12 @@ BEGIN
   IF order_row.user_id IS DISTINCT FROM auth.uid() AND NOT public.is_admin() THEN
     RAISE EXCEPTION 'Not authorized to release this order stock';
   END IF;
-  FOR item_row IN SELECT product_id, quantity FROM public.order_items WHERE order_id = target_order_id LOOP
-    UPDATE public.products SET stock = stock + item_row.quantity, updated_at = NOW() WHERE id = item_row.product_id;
+  FOR item_row IN SELECT product_id, quantity, pattern FROM public.order_items WHERE order_id = target_order_id LOOP
+    IF UPPER(COALESCE(item_row.pattern, 'D')) = 'K' THEN
+      UPDATE public.products SET stock_k = stock_k + item_row.quantity, stock = stock_d + stock_k + item_row.quantity, updated_at = NOW() WHERE id = item_row.product_id;
+    ELSE
+      UPDATE public.products SET stock_d = stock_d + item_row.quantity, stock = stock_d + item_row.quantity + stock_k, updated_at = NOW() WHERE id = item_row.product_id;
+    END IF;
   END LOOP;
   UPDATE public.orders SET stock_released = TRUE, updated_at = NOW() WHERE id = target_order_id;
   RETURN TRUE;

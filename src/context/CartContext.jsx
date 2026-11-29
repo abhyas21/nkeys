@@ -26,7 +26,7 @@ export function CartProvider({ children }) {
       getCart(user.id)
         .then(async (items) => {
           for (const item of guestItems) {
-            await addToCart({ id: `cart-${Date.now()}-${item.product_id}`, user_id: user.id, product_id: item.product_id, quantity: item.quantity });
+            await addToCart({ id: `cart-${Date.now()}-${item.product_id}-${item.pattern || "D"}`, user_id: user.id, product_id: item.product_id, quantity: item.quantity, pattern: item.pattern || "D" });
           }
           setCartItems(guestItems.length ? await getCart(user.id) : items);
           localStorage.removeItem("nkeys-guest-cart");
@@ -38,7 +38,7 @@ export function CartProvider({ children }) {
     }
   }, [user]);
 
-  const handleAdd = async (productOrId, quantity = 1) => {
+  const handleAdd = async (productOrId, quantity = 1, pattern = "D") => {
     let productObj = typeof productOrId === "object" && productOrId !== null ? productOrId : null;
     const targetId = String(productObj?.id || productOrId);
 
@@ -48,7 +48,7 @@ export function CartProvider({ children }) {
     }
     if (!productObj) return;
 
-    const availableStock = Number(productObj.stock ?? productObj.inventory ?? 0);
+    const availableStock = pattern === "K" ? Number(productObj.stock_k || 0) : Number(productObj.stock_d || 0);
     const orderLimit = productObj.per_order_limit ? Number(productObj.per_order_limit) : availableStock;
     const maxAllowed = Math.min(availableStock, orderLimit);
     if (maxAllowed <= 0) {
@@ -58,11 +58,11 @@ export function CartProvider({ children }) {
 
     if (!user) {
       setCartItems((current) => {
-        const existing = current.find((item) => String(item.product_id || item.products?.id) === targetId);
+        const existing = current.find((item) => String(item.product_id || item.products?.id) === targetId && (item.pattern || "D") === pattern);
         const nextQuantity = Math.min(maxAllowed, (existing?.quantity || 0) + quantity);
         const updated = existing
-          ? current.map((item) => (String(item.product_id || item.products?.id) === targetId ? { ...item, quantity: nextQuantity } : item))
-          : [...current, { id: `guest-${Date.now()}-${targetId}`, product_id: targetId, quantity: Math.min(quantity, maxAllowed), products: productObj }];
+          ? current.map((item) => (String(item.product_id || item.products?.id) === targetId && (item.pattern || "D") === pattern ? { ...item, quantity: nextQuantity } : item))
+          : [...current, { id: `guest-${Date.now()}-${targetId}-${pattern}`, product_id: targetId, quantity: Math.min(quantity, maxAllowed), pattern, products: productObj }];
         localStorage.setItem("nkeys-guest-cart", JSON.stringify(updated));
         return updated;
       });
@@ -71,11 +71,11 @@ export function CartProvider({ children }) {
     }
 
     try {
-      const existing = cartItems.find((item) => String(item.product_id || item.products?.id) === targetId);
+      const existing = cartItems.find((item) => String(item.product_id || item.products?.id) === targetId && (item.pattern || "D") === pattern);
       const newQty = Math.min(maxAllowed, existing ? existing.quantity + quantity : quantity);
       const cartId = existing?.id || `cart-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      await addToCart({ id: cartId, user_id: user.id, product_id: targetId, quantity: newQty });
+      await addToCart({ id: cartId, user_id: user.id, product_id: targetId, quantity: newQty, pattern });
       const updated = await getCart(user.id);
       setCartItems(updated);
       triggerToast(`${productObj.name || "Item"} added to bag!`);
@@ -88,7 +88,9 @@ export function CartProvider({ children }) {
   const handleUpdateQuantity = async (cartItemId, quantity) => {
     const targetCartId = String(cartItemId);
     const currentItem = cartItems.find((item) => String(item.id) === targetCartId);
-    const itemStock = Number(currentItem?.products?.stock ?? currentItem?.products?.inventory ?? 0);
+    const itemStock = (currentItem?.pattern || "D") === "K"
+      ? Number(currentItem?.products?.stock_k || 0)
+      : Number(currentItem?.products?.stock_d || 0);
     const itemLimit = currentItem?.products?.per_order_limit ? Number(currentItem.products.per_order_limit) : itemStock;
     quantity = Math.min(quantity, itemStock, itemLimit);
     if (!user) {

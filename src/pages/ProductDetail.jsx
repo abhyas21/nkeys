@@ -15,7 +15,7 @@ export default function ProductDetail() {
   const navigate = useNavigate();
 
   const handleBuyNow = () => {
-    addItem(product.id, quantity);
+    addItem(product, quantity, selectedPattern);
     navigate("/checkout");
   };
   
@@ -24,6 +24,7 @@ export default function ProductDetail() {
   const [activeImage, setActiveImage] = useState("");
   const [isWish, setIsWish] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  const [selectedPattern, setSelectedPattern] = useState("D");
   const [loading, setLoading] = useState(true);
 
   // Tab State
@@ -166,8 +167,9 @@ export default function ProductDetail() {
   }
 
   const availableStock = Number(product.stock ?? product.inventory ?? ((product.stock_d || 0) + (product.stock_k || 0)));
-  const maxQuantity = product.per_order_limit ? Math.min(availableStock, product.per_order_limit) : availableStock;
-  const isOutOfStock = availableStock <= 0 || product.is_active === false;
+  const patternStock = selectedPattern === "K" ? Number(product.stock_k || 0) : Number(product.stock_d || 0);
+  const maxQuantity = product.per_order_limit ? Math.min(patternStock, product.per_order_limit) : patternStock;
+  const isOutOfStock = patternStock <= 0 || product.is_active === false;
 
   return (
     <div className="space-y-8 animate-fade-in max-w-[1800px] w-full mx-auto">
@@ -248,6 +250,15 @@ export default function ProductDetail() {
           {/* Pricing Summary / Actions */}
           <div className="space-y-4 border-t border-stone-200 dark:border-stone-800 pt-6">
 
+            <div className="space-y-2">
+              <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">Select Pattern</span>
+              <div className="flex gap-2">
+                {[['D', Number(product.stock_d || 0)], ['K', Number(product.stock_k || 0)]].map(([pattern, stock]) => (
+                  <button key={pattern} type="button" onClick={() => { setSelectedPattern(pattern); setQuantity(1); }} disabled={stock <= 0} className={`rounded-full border px-4 py-2 text-xs font-bold ${selectedPattern === pattern ? "border-[#B08D57] bg-[#B08D57]/10" : "border-stone-200"} disabled:opacity-40`}>Pattern {pattern} ({stock})</button>
+                ))}
+              </div>
+            </div>
+
             {!isOutOfStock && (
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-stone-600 dark:text-stone-400">Quantity</span>
@@ -271,7 +282,7 @@ export default function ProductDetail() {
                 <div className="flex gap-3 w-full items-center">
                   <button
                     onClick={() => {
-                      addItem(product.id, quantity);
+                      addItem(product, quantity, selectedPattern);
                       addToast(`Added ${quantity} ${product.name} to cart!`);
                     }}
                     disabled={isOutOfStock}

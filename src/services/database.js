@@ -142,6 +142,8 @@ export async function getProducts({ includeInactive = false, force = false } = {
     discount_price: p.discount_price ? Number(p.discount_price) : null,
     stock: Number(p.stock ?? p.inventory ?? (Number(p.stock_d || 0) + Number(p.stock_k || 0))),
     inventory: Number(p.stock ?? p.inventory ?? (Number(p.stock_d || 0) + Number(p.stock_k || 0))),
+    stock_d: Number(p.stock_d || 0),
+    stock_k: Number(p.stock_k || 0),
     image_url: p.image_url || p.image || "/hero-keychain.svg",
     categories: p.categories || { name: "General" }
   }));
@@ -168,7 +170,8 @@ export function subscribeToProductChanges(onChange) {
 export async function createProduct(product) {
   clearCache();
   const slug = product.slug || (product.name || "product").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const totalStock = Math.max(0, Number(product.stock ?? product.inventory ?? 0));
+  const stockD = Math.max(0, Number(product.stock_d ?? 0));
+  const stockK = Math.max(0, Number(product.stock_k ?? 0));
 
   const targetImage = product.image_url || product.imageUrl || product.image || "/hero-keychain.svg";
   let processedImageUrl = targetImage;
@@ -183,8 +186,10 @@ export async function createProduct(product) {
   const cleanProduct = {
     ...product,
     slug,
-    stock: totalStock,
-    inventory: totalStock,
+    stock: stockD + stockK,
+    inventory: stockD + stockK,
+    stock_d: stockD,
+    stock_k: stockK,
     price: Number(product.price || 0),
     discount_price: product.discount_price ? Number(product.discount_price) : null,
     image_url: processedImageUrl || targetImage,
@@ -199,6 +204,8 @@ export async function createProduct(product) {
     price: cleanProduct.price,
     discount_price: cleanProduct.discount_price,
     stock: cleanProduct.stock,
+    stock_d: cleanProduct.stock_d,
+    stock_k: cleanProduct.stock_k,
     category_id: cleanProduct.category_id,
     image_url: cleanProduct.image_url,
     is_active: product.is_active !== false
@@ -246,7 +253,8 @@ export async function createProduct(product) {
 
 export async function updateProduct(id, product) {
   clearCache();
-  const totalStock = Math.max(0, Number(product.stock ?? product.inventory ?? 0));
+  const stockD = Math.max(0, Number(product.stock_d ?? 0));
+  const stockK = Math.max(0, Number(product.stock_k ?? 0));
 
   const targetImage = product.image_url || product.imageUrl || product.image || "/hero-keychain.svg";
   let processedImageUrl = targetImage;
@@ -260,8 +268,10 @@ export async function updateProduct(id, product) {
 
   const cleanProduct = {
     ...product,
-    stock: totalStock,
-    inventory: totalStock,
+    stock: stockD + stockK,
+    inventory: stockD + stockK,
+    stock_d: stockD,
+    stock_k: stockK,
     price: Number(product.price || 0),
     discount_price: product.discount_price ? Number(product.discount_price) : null,
     image_url: processedImageUrl || targetImage,
@@ -274,6 +284,8 @@ export async function updateProduct(id, product) {
     price: cleanProduct.price,
     discount_price: cleanProduct.discount_price,
     stock: cleanProduct.stock,
+    stock_d: cleanProduct.stock_d,
+    stock_k: cleanProduct.stock_k,
     category_id: cleanProduct.category_id,
     image_url: cleanProduct.image_url,
     is_active: cleanProduct.is_active
@@ -423,10 +435,10 @@ export async function getCart(userId) {
   return data;
 }
 
-export async function addToCart({ id, user_id, product_id, quantity }) {
+export async function addToCart({ id, user_id, product_id, quantity, pattern = "D" }) {
   const { data, error } = await supabase
     .from("cart")
-    .upsert([{ id, user_id, product_id, quantity }], { onConflict: "user_id,product_id" })
+    .upsert([{ id, user_id, product_id, quantity, pattern }], { onConflict: "user_id,product_id,pattern" })
     .select()
     .single();
   if (error) throw error;
@@ -664,7 +676,8 @@ export async function createOrder(order, items = []) {
   const atomicItems = items.map((item) => ({
     id: item.id || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
     product_id: item.product_id,
-    quantity: Number(item.quantity || 1)
+    quantity: Number(item.quantity || 1),
+    pattern: String(item.pattern || "D").toUpperCase()
   }));
 
   const { data: atomicOrder, error: atomicError } = await supabase.rpc("create_order_with_stock", {

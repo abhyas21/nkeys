@@ -30,7 +30,7 @@ export const SUPABASE_URL = supabaseUrl;
 export const SUPABASE_ANON_KEY = supabaseAnonKey;
 
 export const SUPABASE_PRODUCT_IMAGE_BUCKET =
-  import.meta.env.VITE_SUPABASE_PRODUCT_IMAGE_BUCKET || "product-images";
+  import.meta.env.VITE_SUPABASE_PRODUCT_IMAGE_BUCKET || "nkeys-products";
 export const SUPABASE_STORAGE_RESUMABLE_URL = createResumableUploadUrl(supabaseUrl);
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);

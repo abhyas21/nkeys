@@ -101,7 +101,8 @@ export default function Checkout() {
         product_id: item.product_id,
         product_name: item.products?.name || item.name || "Keychain Item",
         price: Number(item.products?.discount_price || item.products?.price || item.price || 0),
-        quantity: Number(item.quantity || 1)
+        quantity: Number(item.quantity || 1),
+        pattern: item.pattern || "D"
       }));
 
       const newOrder = await createOrder(orderPayload, itemsToInsert);

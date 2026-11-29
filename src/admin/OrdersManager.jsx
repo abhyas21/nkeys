@@ -56,6 +56,9 @@ export default function OrdersManager() {
 
   const handleStatusChange = async (orderId, newStatus) => {
     const statusUpper = String(newStatus).toUpperCase();
+    if (["CANCELLED", "RETURN REQUESTED", "RETURNED", "REFUND INITIATED", "REFUNDED", "DELIVERED"].includes(statusUpper) && !window.confirm(`Confirm changing this order to ${statusUpper}?`)) {
+      return;
+    }
     setMsg("");
     setError("");
 

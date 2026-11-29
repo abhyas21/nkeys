@@ -36,6 +36,8 @@ export default function ProductsManager() {
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageError, setImageError] = useState("");
 
   // Form State
   const [formData, setFormData] = useState({
@@ -44,6 +46,8 @@ export default function ProductsManager() {
     price: "",
     discount_price: "",
     stock: "0",
+    stock_d: "0",
+    stock_k: "0",
     category_id: "",
     images: [],
     is_active: true,
@@ -90,8 +94,7 @@ export default function ProductsManager() {
   }
 
   // Handle Image Upload (up to 5 images)
-  const handleImageUpload = async (e) => {
-    const files = Array.from(e.target.files || []);
+  const uploadFiles = async (files) => {
     if (!files.length) return;
 
     const remainingSlots = 5 - formData.images.length;
@@ -102,12 +105,32 @@ export default function ProductsManager() {
 
     const filesToProcess = files.slice(0, remainingSlots);
     try {
+      setImageError("");
+      setImageUploading(true);
       const result = await uploadProductImages(filesToProcess);
       setFormData((prev) => ({ ...prev, images: [...prev.images, ...result.urls].slice(0, 5) }));
       if (result.warning && addToast) addToast(`Images saved with fallback: ${result.warning}`);
     } catch (error) {
+      setImageError(error.message || "Image upload failed");
       if (addToast) addToast(error.message || "Image upload failed");
+    } finally {
+      setImageUploading(false);
     }
+  };
+
+  const handleImageUpload = (e) => uploadFiles(Array.from(e.target.files || []));
+  const handleImageDrop = (e) => {
+    e.preventDefault();
+    uploadFiles(Array.from(e.dataTransfer.files || []).filter((file) => file.type.startsWith("image/")));
+  };
+  const handleImageReorder = (from, to) => {
+    if (from === to) return;
+    setFormData((prev) => {
+      const images = [...prev.images];
+      const [moved] = images.splice(from, 1);
+      images.splice(to, 0, moved);
+      return { ...prev, images };
+    });
   };
 
   const handleRemoveImage = (indexToRemove) => {
@@ -171,6 +194,14 @@ export default function ProductsManager() {
         if (g && !existingImages.includes(g)) existingImages.push(g);
       });
     }
+    if (Array.isArray(product.product_images)) {
+      product.product_images
+        .slice()
+        .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0))
+        .forEach((image) => {
+          if (image.image_url && !existingImages.includes(image.image_url)) existingImages.push(image.image_url);
+        });
+    }
 
     setFormData({
       name: product.name || "",
@@ -178,6 +209,8 @@ export default function ProductsManager() {
       price: product.price?.toString() || "",
       discount_price: product.discount_price?.toString() || "",
       stock: (product.stock ?? product.inventory ?? 0).toString(),
+      stock_d: Number(product.stock_d ?? 0).toString(),
+      stock_k: Number(product.stock_k ?? 0).toString(),
       category_id: product.category_id || product.categories?.id || "",
       images: existingImages.slice(0, 5)
       ,is_active: product.is_active !== false,
@@ -205,6 +238,8 @@ export default function ProductsManager() {
       price: "",
       discount_price: "",
       stock: "0",
+      stock_d: "0",
+      stock_k: "0",
       category_id: "",
       images: []
       ,is_active: true, sku: "", cost_price: "", low_stock_threshold: "5", weight_grams: "", length: "", width: "", height: "", thickness: "", material: "", specifications: ""
@@ -235,9 +270,10 @@ export default function ProductsManager() {
       if (addToast) addToast("Please select a category");
       return;
     }
-    const stockQuantity = Number(formData.stock);
-    if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
-      if (addToast) addToast("Stock Quantity must be a whole number greater than or equal to zero");
+    const stockD = Number(formData.stock_d);
+    const stockK = Number(formData.stock_k);
+    if (!Number.isInteger(stockD) || stockD < 0 || !Number.isInteger(stockK) || stockK < 0) {
+      if (addToast) addToast("D and K pattern stock must be whole numbers greater than or equal to zero");
       return;
     }
 
@@ -248,8 +284,10 @@ export default function ProductsManager() {
         description: formData.description.trim(),
         price: parseFloat(formData.price) || 0,
         discount_price: formData.discount_price ? parseFloat(formData.discount_price) : null,
-        stock: stockQuantity,
-        inventory: stockQuantity,
+        stock: stockD + stockK,
+        inventory: stockD + stockK,
+        stock_d: stockD,
+        stock_k: stockK,
         category_id: formData.category_id,
         image_url: formData.images[0] || "/hero-keychain.svg",
         gallery: formData.images
@@ -374,11 +412,21 @@ export default function ProductsManager() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[['sku','SKU'], ['cost_price','Cost Price'], ['stock','Stock Quantity'], ['low_stock_threshold','Low Stock Alert'], ['weight_grams','Weight (grams)'], ['length','Length'], ['width','Width'], ['height','Height'], ['thickness','Thickness']].map(([key, label]) => (
+            {[['sku','SKU'], ['cost_price','Cost Price'], ['low_stock_threshold','Low Stock Alert'], ['weight_grams','Weight (grams)'], ['length','Length'], ['width','Width'], ['height','Height'], ['thickness','Thickness']].map(([key, label]) => (
               <label key={key} className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">{label}{key === 'stock' ? ' *' : ''}</span><input type={key === 'sku' ? 'text' : 'number'} min={key === 'sku' ? undefined : '0'} step={key === 'sku' || key === 'stock' || key === 'low_stock_threshold' ? '1' : 'any'} required={key === 'stock'} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
             ))}
             <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Material</span><input value={formData.material} onChange={(e) => setFormData({ ...formData, material: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
           </div>
+
+          <section className="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700">Inventory</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {[['stock_d', 'D Pattern Stock'], ['stock_k', 'K Pattern Stock']].map(([key, label]) => (
+                <label key={key} className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">{label} *</span><input type="number" min="0" step="1" required value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
+              ))}
+              <div><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Total Stock</span><output className="block w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm font-bold">{(Number(formData.stock_d) || 0) + (Number(formData.stock_k) || 0)} units</output></div>
+            </div>
+          </section>
 
           <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Specifications</span><textarea rows={4} value={formData.specifications} onChange={(e) => setFormData({ ...formData, specifications: e.target.value })} placeholder="Color: Black\nFinish: Matte" className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /><span className="mt-1 block text-[11px] text-stone-400">One `Name: Value` specification per line.</span></label>
 
@@ -460,6 +508,10 @@ export default function ProductsManager() {
               {formData.images.map((imgSrc, index) => (
                 <div
                   key={index}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData("text/plain", String(index))}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => { e.preventDefault(); handleImageReorder(Number(e.dataTransfer.getData("text/plain")), index); }}
                   className="relative aspect-square rounded-2xl overflow-hidden border border-stone-200 bg-stone-50 group"
                 >
                   <img
@@ -485,10 +537,10 @@ export default function ProductsManager() {
 
               {/* Upload Trigger (visible if less than 5 images) */}
               {formData.images.length < 5 && (
-                <label className="aspect-square rounded-2xl border-2 border-dashed border-stone-200 hover:border-[#B08D57] bg-stone-50/50 hover:bg-stone-50 flex flex-col items-center justify-center cursor-pointer transition p-2 text-center group">
+                <label onDragOver={(e) => e.preventDefault()} onDrop={handleImageDrop} className="col-span-2 sm:col-span-5 min-h-32 sm:min-h-40 rounded-2xl border-2 border-dashed border-stone-200 hover:border-[#B08D57] bg-stone-50/50 hover:bg-stone-50 flex flex-col items-center justify-center cursor-pointer transition p-4 text-center group">
                   <Upload size={20} className="text-stone-400 group-hover:text-[#B08D57] mb-1 transition" />
                   <span className="text-[10px] font-bold text-stone-600 group-hover:text-[#B08D57]">
-                    Upload Image
+                    {imageUploading ? "Uploading..." : "Drop or Upload"}
                   </span>
                   <input
                     type="file"
@@ -500,6 +552,8 @@ export default function ProductsManager() {
                 </label>
               )}
             </div>
+            {imageError && <p className="mt-2 text-xs font-medium text-rose-600">{imageError}</p>}
+            <p className="mt-2 text-[11px] text-stone-400">Drag previews to reorder. The first image is synchronized to the main product image.</p>
           </div>
 
           {/* Submit Action Button */}
@@ -653,7 +707,8 @@ export default function ProductsManager() {
                         )}
                       </td>
                       <td className="py-3 text-xs font-bold text-stone-700">
-                        <span>{prod.stock ?? prod.inventory ?? 0} units</span>
+                        <span>{Number(prod.stock_d || 0) + Number(prod.stock_k || 0)} units</span>
+                        <span className="ml-2 text-[10px] text-stone-500">D:{Number(prod.stock_d || 0)} K:{Number(prod.stock_k || 0)}</span>
                         <span className={`ml-2 rounded-full px-2 py-1 text-[10px] ${prod.is_active === false ? "bg-stone-200 text-stone-500" : Number(prod.stock ?? 0) <= 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>{prod.is_active === false ? "Inactive" : Number(prod.stock ?? 0) <= 0 ? "Out of stock" : "Active"}</span>
                       </td>
                       <td className="py-3 text-right">
