@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.addresses (
 
 -- 7. Orders Table
 CREATE TABLE IF NOT EXISTS public.orders (
-  id TEXT PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   total_amount NUMERIC(10, 2) NOT NULL CHECK (total_amount >= 0),
   status TEXT NOT NULL DEFAULT 'PENDING PAYMENT',
@@ -116,8 +116,8 @@ ALTER TABLE public.orders ADD CONSTRAINT orders_status_check CHECK (status IN ('
 
 -- 8. Order Items Table
 CREATE TABLE IF NOT EXISTS public.order_items (
-  id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
   product_id TEXT REFERENCES public.products(id) ON DELETE SET NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   price NUMERIC(10, 2) NOT NULL CHECK (price >= 0)
@@ -134,7 +134,7 @@ CREATE TABLE IF NOT EXISTS public.review_entries (
   id TEXT PRIMARY KEY,
   product_id TEXT NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  order_id UUID NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
   rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
   title TEXT,
   comment TEXT NOT NULL,
@@ -146,7 +146,7 @@ CREATE TABLE IF NOT EXISTS public.review_entries (
 -- 9. Payments Table
 CREATE TABLE IF NOT EXISTS public.payments (
   id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  order_id UUID NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
   transaction_id TEXT,
   amount NUMERIC(10, 2) NOT NULL CHECK (amount >= 0),
   payment_gateway TEXT NOT NULL DEFAULT 'Razorpay',
@@ -295,16 +295,16 @@ BEGIN
     END IF;
   END LOOP;
   INSERT INTO public.orders (id, user_id, user_email, full_name, phone, alt_phone, state, district, city_village, postal_code, street_1, street_2, house_number, subtotal, delivery_charge, total_amount, status, payment_method, payment_status)
-  VALUES (order_payload->>'id', auth.uid(), (SELECT email FROM auth.users WHERE id = auth.uid()), order_payload->>'full_name', order_payload->>'phone', order_payload->>'alt_phone', order_payload->>'state', order_payload->>'district', order_payload->>'city_village', order_payload->>'postal_code', order_payload->>'street_1', order_payload->>'street_2', order_payload->>'house_number', calculated_subtotal, delivery, calculated_subtotal + delivery, 'PENDING PAYMENT', order_payload->>'payment_method', 'Pending') RETURNING * INTO order_row;
+  VALUES ((order_payload->>'id')::uuid, auth.uid(), (SELECT email FROM auth.users WHERE id = auth.uid()), order_payload->>'full_name', order_payload->>'phone', order_payload->>'alt_phone', order_payload->>'state', order_payload->>'district', order_payload->>'city_village', order_payload->>'postal_code', order_payload->>'street_1', order_payload->>'street_2', order_payload->>'house_number', calculated_subtotal, delivery, calculated_subtotal + delivery, 'PENDING PAYMENT', order_payload->>'payment_method', 'Pending') RETURNING * INTO order_row;
   FOR item IN SELECT * FROM jsonb_array_elements(items_payload) LOOP
     SELECT name, COALESCE(discount_price, price) INTO product_name, unit_price FROM public.products WHERE id = item->>'product_id';
-    INSERT INTO public.order_items (id, order_id, product_id, product_name, quantity, price, pattern) VALUES (item->>'id', order_row.id, item->>'product_id', product_name, (item->>'quantity')::INTEGER, unit_price, UPPER(COALESCE(item->>'pattern', 'D')));
+    INSERT INTO public.order_items (id, order_id, product_id, product_name, quantity, price, pattern) VALUES ((item->>'id')::uuid, order_row.id, item->>'product_id', product_name, (item->>'quantity')::INTEGER, unit_price, UPPER(COALESCE(item->>'pattern', 'D')));
   END LOOP;
   RETURN order_row;
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.release_order_stock(target_order_id TEXT)
+CREATE OR REPLACE FUNCTION public.release_order_stock(target_order_id UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   order_row public.orders;

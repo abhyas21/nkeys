@@ -37,6 +37,7 @@ export default function ProductsManager() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [imageUploading, setImageUploading] = useState(false);
+  const [imageProgress, setImageProgress] = useState(0);
   const [imageError, setImageError] = useState("");
 
   // Form State
@@ -107,7 +108,8 @@ export default function ProductsManager() {
     try {
       setImageError("");
       setImageUploading(true);
-      const result = await uploadProductImages(filesToProcess);
+      setImageProgress(0);
+      const result = await uploadProductImages(filesToProcess, setImageProgress);
       setFormData((prev) => ({ ...prev, images: [...prev.images, ...result.urls].slice(0, 5) }));
       if (result.warning && addToast) addToast(`Images saved with fallback: ${result.warning}`);
     } catch (error) {
@@ -540,7 +542,7 @@ export default function ProductsManager() {
                 <label onDragOver={(e) => e.preventDefault()} onDrop={handleImageDrop} className="col-span-2 sm:col-span-5 min-h-32 sm:min-h-40 rounded-2xl border-2 border-dashed border-stone-200 hover:border-[#B08D57] bg-stone-50/50 hover:bg-stone-50 flex flex-col items-center justify-center cursor-pointer transition p-4 text-center group">
                   <Upload size={20} className="text-stone-400 group-hover:text-[#B08D57] mb-1 transition" />
                   <span className="text-[10px] font-bold text-stone-600 group-hover:text-[#B08D57]">
-                    {imageUploading ? "Uploading..." : "Drop or Upload"}
+                    {imageUploading ? `Uploading ${imageProgress}%` : "Drop or Upload"}
                   </span>
                   <input
                     type="file"

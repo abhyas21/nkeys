@@ -1,6 +1,7 @@
 import { supabase } from "./supabase";
 import { seedCategories } from "../data/seed";
 import { processImageSource } from "../lib/productImageStorage";
+import { SUPABASE_PRODUCT_IMAGE_BUCKET } from "../lib/supabase";
 
 const demoMode = import.meta.env.VITE_DEMO_ADMIN === "true";
 const demoKey = "nkeys-demo-products";
@@ -248,6 +249,8 @@ export async function createProduct(product) {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "create", product: cleanProduct } }));
   }
 
+  if (supabaseError && !demoMode) throw supabaseError;
+
   return savedData || cleanProduct;
 }
 
@@ -322,9 +325,7 @@ export async function updateProduct(id, product) {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "update", id } }));
   }
 
-  if (supabaseError && !updatedData) {
-    return { id, ...cleanProduct, _error: supabaseError.message || String(supabaseError) };
-  }
+  if (supabaseError && !updatedData && !demoMode) throw supabaseError;
 
   return updatedData || { id, ...cleanProduct };
 }
@@ -387,6 +388,7 @@ export async function replaceProductImages(productId, imageUrls) {
     }
   } catch (err) {
     console.warn("Supabase product_images insert notice:", err);
+    if (!demoMode) throw err;
   }
 
   return urls;
@@ -639,12 +641,12 @@ export async function getOrderById(id) {
 }
 
 export async function createOrder(order, items = []) {
-  const safeId =
-    order.id && order.id.length === 36 && order.id.includes("-")
-      ? order.id
-      : typeof crypto !== "undefined" && crypto.randomUUID
+  const safeId = order.id && order.id.length === 36 && order.id.includes("-")
+    ? order.id
+    : typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()
-      : `order-${Date.now()}`;
+      : null;
+  if (!safeId) throw new Error("UUID generation is unavailable; cannot create an order safely.");
 
   const cleanOrder = {
     ...order,
@@ -674,7 +676,7 @@ export async function createOrder(order, items = []) {
   };
 
   const atomicItems = items.map((item) => ({
-    id: item.id || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+    id: item.id && item.id.length === 36 && item.id.includes("-") ? item.id : crypto.randomUUID(),
     product_id: item.product_id,
     quantity: Number(item.quantity || 1),
     pattern: String(item.pattern || "D").toUpperCase()
@@ -709,12 +711,7 @@ export async function createOrder(order, items = []) {
 
       if (items && items.length > 0) {
         const itemsToInsert = items.map((item) => ({
-          id:
-            item.id && item.id.length === 36
-              ? item.id
-              : typeof crypto !== "undefined" && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: item.id && item.id.length === 36 ? item.id : crypto.randomUUID(),
           order_id: insertedOrder.id,
           product_id: item.product_id,
           product_name: item.product_name || item.name || "Keychain Item",
@@ -851,7 +848,7 @@ export function getProductImageUrl(input) {
     return path;
   }
   try {
-    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    const { data } = supabase.storage.from(SUPABASE_PRODUCT_IMAGE_BUCKET).getPublicUrl(path);
     return data?.publicUrl || path;
   } catch {
     return path;

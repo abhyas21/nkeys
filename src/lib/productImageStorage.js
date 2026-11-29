@@ -26,10 +26,13 @@ export function dataUrlToFile(dataUrl, filename = "image.png") {
   }
 }
 
-export async function uploadProductImages(files) {
+export async function uploadProductImages(files, onProgress) {
   if (!files || !files.length) {
     return { urls: [], provider: "none", warning: "" };
   }
+  const invalidFile = files.find((file) => !file.type.startsWith("image/") || file.size > 5 * 1024 * 1024);
+  if (invalidFile) throw new Error(`${invalidFile.name} must be an image no larger than 5 MB.`);
+  onProgress?.(0);
 
   // Keep local demo mode independent from Supabase storage policies.
   if (import.meta.env.VITE_DEMO_ADMIN === "true" || !isSupabaseConfigured || !supabase) {
@@ -43,6 +46,7 @@ export async function uploadProductImages(files) {
         });
       })
     );
+    onProgress?.(100);
     return { urls, provider: "local", warning: "Supabase not configured. Images saved locally." };
   }
 
@@ -56,6 +60,7 @@ export async function uploadProductImages(files) {
       if (error) throw error;
       const { data } = supabase.storage.from(SUPABASE_PRODUCT_IMAGE_BUCKET).getPublicUrl(filePath);
       urls.push(data.publicUrl);
+      onProgress?.(Math.round((urls.length / files.length) * 100));
     }
     return { urls, provider: "supabase", warning: "" };
   } catch (error) {
