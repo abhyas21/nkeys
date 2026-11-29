@@ -48,12 +48,21 @@ export function CartProvider({ children }) {
     }
     if (!productObj) return;
 
+    const availableStock = Number(productObj.stock ?? productObj.inventory ?? 0);
+    const orderLimit = productObj.per_order_limit ? Number(productObj.per_order_limit) : availableStock;
+    const maxAllowed = Math.min(availableStock, orderLimit);
+    if (maxAllowed <= 0) {
+      triggerToast("This product is out of stock.");
+      return;
+    }
+
     if (!user) {
       setCartItems((current) => {
         const existing = current.find((item) => String(item.product_id || item.products?.id) === targetId);
+        const nextQuantity = Math.min(maxAllowed, (existing?.quantity || 0) + quantity);
         const updated = existing
-          ? current.map((item) => (String(item.product_id || item.products?.id) === targetId ? { ...item, quantity: item.quantity + quantity } : item))
-          : [...current, { id: `guest-${Date.now()}-${targetId}`, product_id: targetId, quantity, products: productObj }];
+          ? current.map((item) => (String(item.product_id || item.products?.id) === targetId ? { ...item, quantity: nextQuantity } : item))
+          : [...current, { id: `guest-${Date.now()}-${targetId}`, product_id: targetId, quantity: Math.min(quantity, maxAllowed), products: productObj }];
         localStorage.setItem("nkeys-guest-cart", JSON.stringify(updated));
         return updated;
       });
@@ -63,7 +72,7 @@ export function CartProvider({ children }) {
 
     try {
       const existing = cartItems.find((item) => String(item.product_id || item.products?.id) === targetId);
-      const newQty = existing ? existing.quantity + quantity : quantity;
+      const newQty = Math.min(maxAllowed, existing ? existing.quantity + quantity : quantity);
       const cartId = existing?.id || `cart-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
       await addToCart({ id: cartId, user_id: user.id, product_id: targetId, quantity: newQty });
@@ -72,19 +81,16 @@ export function CartProvider({ children }) {
       triggerToast(`${productObj.name || "Item"} added to bag!`);
     } catch (err) {
       console.error("Error adding to cart:", err);
-      setCartItems((current) => {
-        const existing = current.find((item) => String(item.product_id || item.products?.id) === targetId);
-        const updated = existing
-          ? current.map((item) => (String(item.product_id || item.products?.id) === targetId ? { ...item, quantity: item.quantity + quantity } : item))
-          : [...current, { id: `local-${Date.now()}-${targetId}`, product_id: targetId, quantity, products: productObj }];
-        return updated;
-      });
-      triggerToast(`${productObj.name || "Item"} added to bag!`);
+      triggerToast("Could not add this item. Please try again.");
     }
   };
 
   const handleUpdateQuantity = async (cartItemId, quantity) => {
     const targetCartId = String(cartItemId);
+    const currentItem = cartItems.find((item) => String(item.id) === targetCartId);
+    const itemStock = Number(currentItem?.products?.stock ?? currentItem?.products?.inventory ?? 0);
+    const itemLimit = currentItem?.products?.per_order_limit ? Number(currentItem.products.per_order_limit) : itemStock;
+    quantity = Math.min(quantity, itemStock, itemLimit);
     if (!user) {
       setCartItems((prev) => {
         const updated = quantity <= 0 ? prev.filter((item) => String(item.id) !== targetCartId) : prev.map((item) => (String(item.id) === targetCartId ? { ...item, quantity } : item));

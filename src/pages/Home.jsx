@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { getProducts, getCategories, getProductImageUrl, toggleWishlist, getWishlist } from "../services/database";
+import { getProducts, getCategories, getProductImageUrl, toggleWishlist, getWishlist, subscribeToProductChanges } from "../services/database";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useToast } from "../context/ToastContext";
@@ -49,7 +49,11 @@ export default function Home() {
 
     const handleSync = () => loadHomeData();
     window.addEventListener("products-updated", handleSync);
-    return () => window.removeEventListener("products-updated", handleSync);
+    const unsubscribe = subscribeToProductChanges(handleSync);
+    return () => {
+      window.removeEventListener("products-updated", handleSync);
+      unsubscribe();
+    };
   }, [user]);
 
   const handleWishlistToggle = async (e, productId) => {
@@ -237,7 +241,7 @@ export default function Home() {
                       alt={prod.name}
                       loading="lazy"
                       decoding="async"
-                      className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="h-full w-full object-contain p-4 group-hover:scale-105 transition-transform duration-300"
                       onError={(e) => {
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = "/hero-keychain.svg";

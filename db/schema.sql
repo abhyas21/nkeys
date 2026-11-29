@@ -27,6 +27,18 @@ CREATE TABLE IF NOT EXISTS public.products (
   description TEXT,
   price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
   discount_price NUMERIC(10, 2) CHECK (discount_price >= 0),
+  sku TEXT,
+  cost_price NUMERIC(10, 2) CHECK (cost_price >= 0),
+  stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  low_stock_threshold INTEGER NOT NULL DEFAULT 5 CHECK (low_stock_threshold >= 0),
+  weight_grams NUMERIC(10, 2),
+  length NUMERIC(10, 2),
+  width NUMERIC(10, 2),
+  height NUMERIC(10, 2),
+  thickness NUMERIC(10, 2),
+  material TEXT,
+  specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+  per_order_limit INTEGER CHECK (per_order_limit IS NULL OR per_order_limit > 0),
   stock_d INTEGER NOT NULL DEFAULT 0 CHECK (stock_d >= 0),
   stock_k INTEGER NOT NULL DEFAULT 0 CHECK (stock_k >= 0),
   image_url TEXT,
@@ -42,6 +54,9 @@ CREATE TABLE IF NOT EXISTS public.product_images (
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0);
+UPDATE public.products SET stock = COALESCE(stock_d, 0) + COALESCE(stock_k, 0) WHERE stock = 0 AND (COALESCE(stock_d, 0) + COALESCE(stock_k, 0)) > 0;
 
 -- 5. Cart Table
 CREATE TABLE IF NOT EXISTS public.cart (
@@ -71,9 +86,10 @@ CREATE TABLE IF NOT EXISTS public.orders (
   id TEXT PRIMARY KEY,
   user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   total_amount NUMERIC(10, 2) NOT NULL CHECK (total_amount >= 0),
-  status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled')),
+  status TEXT NOT NULL DEFAULT 'PENDING PAYMENT',
   payment_method TEXT NOT NULL,
   payment_status TEXT NOT NULL DEFAULT 'Pending',
+  stock_released BOOLEAN NOT NULL DEFAULT FALSE,
   address_id TEXT REFERENCES public.addresses(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -91,6 +107,11 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS street_2 TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS house_number TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS subtotal NUMERIC(10, 2) DEFAULT 0;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_charge NUMERIC(10, 2) DEFAULT 60;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS status_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS stock_released BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.orders DROP CONSTRAINT IF EXISTS orders_status_check;
+ALTER TABLE public.orders ADD CONSTRAINT orders_status_check CHECK (status IN ('PENDING PAYMENT','PAID','PROCESSING','PACKED','SHIPPED','OUT FOR DELIVERY','DELIVERED','PAYMENT FAILED','CANCELLED','RETURN REQUESTED','RETURNED','REFUND INITIATED','REFUNDED'));
 
 -- 8. Order Items Table
 CREATE TABLE IF NOT EXISTS public.order_items (
@@ -102,6 +123,20 @@ CREATE TABLE IF NOT EXISTS public.order_items (
 );
 
 ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS product_name TEXT;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+CREATE TABLE IF NOT EXISTS public.review_entries (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  title TEXT,
+  comment TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','published','rejected')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (product_id, user_id, order_id)
+);
 
 -- 9. Payments Table
 CREATE TABLE IF NOT EXISTS public.payments (
@@ -169,11 +204,13 @@ ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wishlist ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.review_entries ENABLE ROW LEVEL SECURITY;
 
 -- 14. Policies
 
 -- Profiles
-CREATE POLICY "Public read profiles" ON public.profiles FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Public read profiles" ON public.profiles;
+CREATE POLICY "Users read own profile" ON public.profiles FOR SELECT USING (auth.uid() = id OR public.is_admin());
 CREATE POLICY "Users update profiles" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_admin());
 CREATE POLICY "Admin full access profiles" ON public.profiles FOR ALL USING (public.is_admin());
 
@@ -199,20 +236,80 @@ CREATE POLICY "Users write addresses" ON public.addresses FOR ALL USING (auth.ui
 
 -- Orders
 CREATE POLICY "Users read orders" ON public.orders FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
-CREATE POLICY "Users write orders" ON public.orders FOR ALL USING (auth.uid() = user_id OR public.is_admin());
+DROP POLICY IF EXISTS "Users write orders" ON public.orders;
+CREATE POLICY "Admin write orders" ON public.orders FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- Order Items
 CREATE POLICY "Users read order_items" ON public.order_items FOR SELECT USING (EXISTS (SELECT 1 FROM public.orders WHERE id = order_id AND (user_id = auth.uid() OR public.is_admin())));
-CREATE POLICY "Users write order_items" ON public.order_items FOR ALL USING (EXISTS (SELECT 1 FROM public.orders WHERE id = order_id AND (user_id = auth.uid() OR public.is_admin())));
+DROP POLICY IF EXISTS "Users write order_items" ON public.order_items;
+CREATE POLICY "Admin write order_items" ON public.order_items FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- Payments
 CREATE POLICY "Users read payments" ON public.payments FOR SELECT USING (EXISTS (SELECT 1 FROM public.orders WHERE id = order_id AND (user_id = auth.uid() OR public.is_admin())));
-CREATE POLICY "Users write payments" ON public.payments FOR ALL USING (EXISTS (SELECT 1 FROM public.orders WHERE id = order_id AND (user_id = auth.uid() OR public.is_admin())));
+DROP POLICY IF EXISTS "Users write payments" ON public.payments;
+CREATE POLICY "Admin write payments" ON public.payments FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- Wishlist
 CREATE POLICY "Users read wishlist" ON public.wishlist FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
 CREATE POLICY "Users write wishlist" ON public.wishlist FOR ALL USING (auth.uid() = user_id OR public.is_admin());
+CREATE POLICY "Public read reviews" ON public.review_entries FOR SELECT USING (true);
+CREATE POLICY "Verified users write reviews" ON public.review_entries FOR INSERT WITH CHECK (
+  auth.uid() = user_id AND EXISTS (
+    SELECT 1 FROM public.order_items oi JOIN public.orders o ON o.id = oi.order_id
+    WHERE oi.order_id = review_entries.order_id AND oi.product_id = review_entries.product_id
+      AND o.user_id = auth.uid() AND o.payment_status = 'Paid'
+  )
+);
 
+CREATE OR REPLACE FUNCTION public.create_order_with_stock(order_payload JSONB, items_payload JSONB)
+RETURNS public.orders LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  item JSONB;
+  product_row public.products;
+  order_row public.orders;
+  requested_qty INTEGER;
+  product_name TEXT;
+  unit_price NUMERIC(10,2);
+  calculated_subtotal NUMERIC(10,2) := 0;
+  delivery NUMERIC(10,2) := 60;
+BEGIN
+  IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Authentication required'; END IF;
+  FOR item IN SELECT * FROM jsonb_array_elements(items_payload) LOOP
+    requested_qty := (item->>'quantity')::INTEGER;
+    IF requested_qty IS NULL OR requested_qty <= 0 THEN RAISE EXCEPTION 'Invalid quantity for product %', item->>'product_id'; END IF;
+    SELECT * INTO product_row FROM public.products WHERE id = item->>'product_id' AND is_active = true FOR UPDATE;
+    IF NOT FOUND OR product_row.stock < requested_qty THEN RAISE EXCEPTION 'Insufficient stock for product %', item->>'product_id'; END IF;
+    calculated_subtotal := calculated_subtotal + (COALESCE(product_row.discount_price, product_row.price) * requested_qty);
+    UPDATE public.products SET stock = stock - requested_qty, updated_at = NOW() WHERE id = product_row.id;
+  END LOOP;
+  INSERT INTO public.orders (id, user_id, user_email, full_name, phone, alt_phone, state, district, city_village, postal_code, street_1, street_2, house_number, subtotal, delivery_charge, total_amount, status, payment_method, payment_status)
+  VALUES (order_payload->>'id', auth.uid(), (SELECT email FROM auth.users WHERE id = auth.uid()), order_payload->>'full_name', order_payload->>'phone', order_payload->>'alt_phone', order_payload->>'state', order_payload->>'district', order_payload->>'city_village', order_payload->>'postal_code', order_payload->>'street_1', order_payload->>'street_2', order_payload->>'house_number', calculated_subtotal, delivery, calculated_subtotal + delivery, 'PENDING PAYMENT', order_payload->>'payment_method', 'Pending') RETURNING * INTO order_row;
+  FOR item IN SELECT * FROM jsonb_array_elements(items_payload) LOOP
+    SELECT name, COALESCE(discount_price, price) INTO product_name, unit_price FROM public.products WHERE id = item->>'product_id';
+    INSERT INTO public.order_items (id, order_id, product_id, product_name, quantity, price) VALUES (item->>'id', order_row.id, item->>'product_id', product_name, (item->>'quantity')::INTEGER, unit_price);
+  END LOOP;
+  RETURN order_row;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.release_order_stock(target_order_id TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  order_row public.orders;
+  item_row RECORD;
+BEGIN
+  SELECT * INTO order_row FROM public.orders WHERE id = target_order_id FOR UPDATE;
+  IF NOT FOUND OR order_row.stock_released THEN RETURN FALSE; END IF;
+  IF order_row.user_id IS DISTINCT FROM auth.uid() AND NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Not authorized to release this order stock';
+  END IF;
+  FOR item_row IN SELECT product_id, quantity FROM public.order_items WHERE order_id = target_order_id LOOP
+    UPDATE public.products SET stock = stock + item_row.quantity, updated_at = NOW() WHERE id = item_row.product_id;
+  END LOOP;
+  UPDATE public.orders SET stock_released = TRUE, updated_at = NOW() WHERE id = target_order_id;
+  RETURN TRUE;
+END;
+$$;
 -- 15. Seed Categories
 INSERT INTO public.categories (id, name, image_url)
 VALUES
@@ -223,23 +320,3 @@ VALUES
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   image_url = EXCLUDED.image_url;
-
--- 16. Seed Products
-INSERT INTO public.products (id, category_id, name, description, price, discount_price, stock_d, stock_k, image_url, is_active)
-VALUES
-  ('product-metal-tag', 'cat-keychains', 'Metal Tag Classic', 'A premium metal tag keychain made for bags, bikes, lockers, and daily carry. Add initials, a short name, or a tiny date for a personal finish.', 299.00, 199.00, 10, 8, 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=500', true),
-  ('product-acrylic-charm', 'cat-photo', 'Acrylic Charm Pop', 'A lightweight acrylic charm that brings color to keys, bags, and gifting sets. Upload a design or choose a simple name-based layout.', 249.00, 149.00, 12, 12, 'https://images.unsplash.com/photo-1629198688000-71f23e745b6e?w=500', true),
-  ('product-leather-loop', 'cat-keychains', 'Leather Loop Daily', 'A clean loop keychain for customers who prefer a warmer, subtle look. Designed for names, dates, initials, and compact brand marks.', 349.00, 249.00, 7, 8, 'https://images.unsplash.com/photo-1611186871348-b1ce696e52c9?w=500', true),
-  ('product-couple-tag', 'cat-keychains', 'Couple Tag Set', 'A paired tag set with coordinated styling for anniversaries, birthdays, and small celebrations. Each tag can carry a name, initial, or date.', 499.00, 399.00, 6, 6, 'https://images.unsplash.com/photo-1598560917505-59a3ad559071?w=500', true),
-  ('product-vinyl-sticker', 'cat-stickers', 'Custom Vinyl Sticker Pack', 'A clean vinyl sticker pack for artwork, initials, small logos, or event designs. Great for daily use and small-batch gifting.', 199.00, 149.00, 20, 20, 'https://images.unsplash.com/photo-1572375995501-4b0894dbe7d7?w=500', true),
-  ('product-holo-sticker', 'cat-holo', 'Holographic Sticker Drop', 'A small-batch holographic sticker set that catches light beautifully on laptops, cases, planners, and packaging.', 229.00, 179.00, 16, 16, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500', true)
-ON CONFLICT (id) DO UPDATE SET
-  category_id = EXCLUDED.category_id,
-  name = EXCLUDED.name,
-  description = EXCLUDED.description,
-  price = EXCLUDED.price,
-  discount_price = EXCLUDED.discount_price,
-  stock_d = EXCLUDED.stock_d,
-  stock_k = EXCLUDED.stock_k,
-  image_url = EXCLUDED.image_url,
-  is_active = EXCLUDED.is_active;

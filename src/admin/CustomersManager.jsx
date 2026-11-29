@@ -7,12 +7,18 @@ export default function CustomersManager() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .then(({ data }) => {
-        setCustomers(data || []);
+    Promise.all([
+      supabase.from("profiles").select("*").order("created_at", { ascending: false }),
+      supabase.from("orders").select("user_id,user_email,total_amount")
+    ])
+      .then(([profilesResponse, ordersResponse]) => {
+        const ordersByUser = (ordersResponse.data || []).reduce((map, order) => {
+          const key = order.user_id || order.user_email;
+          const current = map.get(key) || { count: 0, total: 0 };
+          map.set(key, { count: current.count + 1, total: current.total + Number(order.total_amount || 0) });
+          return map;
+        }, new Map());
+        setCustomers((profilesResponse.data || []).map((customer) => ({ ...customer, stats: ordersByUser.get(customer.id) || ordersByUser.get(customer.email) || { count: 0, total: 0 } })));
       })
       .catch((err) => console.error(err))
       .finally(() => setLoading(false));
@@ -41,6 +47,8 @@ export default function CustomersManager() {
               <th className="pb-3">Email</th>
               <th className="pb-3">Phone</th>
               <th className="pb-3">Role</th>
+              <th className="pb-3">Orders</th>
+              <th className="pb-3">Spent</th>
               <th className="pb-3">Joined Date</th>
             </tr>
           </thead>
@@ -69,6 +77,8 @@ export default function CustomersManager() {
                     {cust.role}
                   </span>
                 </td>
+                <td className="py-3">{cust.stats?.count || 0}</td>
+                <td className="py-3">₹{cust.stats?.total || 0}</td>
                 <td className="py-3 text-xs text-stone-500">
                   <span className="flex items-center gap-1.5">
                     <Calendar size={14} />

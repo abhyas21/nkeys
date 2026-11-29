@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
-import { getProducts, getCategories, toggleWishlist, getWishlist, getProductImageUrl } from "../services/database";
+import { getProducts, getCategories, toggleWishlist, getWishlist, getProductImageUrl, subscribeToProductChanges } from "../services/database";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useToast } from "../context/ToastContext";
@@ -61,7 +61,11 @@ export default function Products() {
       loadData();
     };
     window.addEventListener("products-updated", handleSync);
-    return () => window.removeEventListener("products-updated", handleSync);
+    const unsubscribe = subscribeToProductChanges(handleSync);
+    return () => {
+      window.removeEventListener("products-updated", handleSync);
+      unsubscribe();
+    };
   }, [user]);
 
   // Wrap transition to keep VITE performance high
@@ -295,7 +299,7 @@ export default function Products() {
                           alt={prod.name}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                          className="w-full h-full object-contain p-4 group-hover:scale-105 transition duration-300"
                         />
                         {user && (
                           <button
@@ -367,7 +371,7 @@ export default function Products() {
                         alt={prod.name}
                         loading="lazy"
                         decoding="async"
-                        className="w-24 h-24 sm:w-32 sm:h-32 object-cover rounded-2xl group-hover:scale-105 transition"
+                        className="w-24 h-24 sm:w-32 sm:h-32 object-contain rounded-2xl group-hover:scale-105 transition"
                       />
                       <div className="flex-1 min-w-0">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[#B08D57]">{prod.categories?.name || "General"}</span>
@@ -430,7 +434,7 @@ export default function Products() {
           <div className="relative bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 max-w-2xl w-full rounded-3xl p-6 md:p-8 flex flex-col md:flex-row gap-6 shadow-2xl z-10 max-h-[90vh] overflow-y-auto">
             <button onClick={() => setSelectedPreviewProduct(null)} className="absolute top-4 right-4 text-stone-400 hover:text-stone-700 font-bold">Close</button>
             <div className="w-full md:w-1/2 aspect-square rounded-2xl overflow-hidden bg-stone-100 dark:bg-stone-850">
-              <img src={getProductImageUrl(selectedPreviewProduct.image_url)} className="w-full h-full object-cover" />
+              <img src={getProductImageUrl(selectedPreviewProduct.image_url)} className="w-full h-full object-contain p-4" />
             </div>
             <div className="flex-1 flex flex-col justify-between space-y-4">
               <div>

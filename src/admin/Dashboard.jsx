@@ -8,6 +8,10 @@ export default function Dashboard() {
     ordersCount: 0,
     productsCount: 0,
     customersCount: 0
+    ,totalStock: 0
+    ,lowStock: 0
+    ,outOfStock: 0
+    ,pendingOrders: 0
   });
   const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -16,7 +20,7 @@ export default function Dashboard() {
     async function loadStats() {
       try {
         const orders = await getOrders();
-        const products = await getProducts();
+        const products = await getProducts({ includeInactive: true, force: true });
         const customersCount = await getCustomersCount();
 
         // Calculate Revenue
@@ -29,6 +33,10 @@ export default function Dashboard() {
           ordersCount: orders.length,
           productsCount: products.length,
           customersCount: customersCount
+          ,totalStock: products.reduce((sum, product) => sum + Number(product.stock ?? product.inventory ?? 0), 0)
+          ,lowStock: products.filter((product) => Number(product.stock ?? product.inventory ?? 0) > 0 && Number(product.stock ?? product.inventory ?? 0) <= Number(product.low_stock_threshold ?? 5)).length
+          ,outOfStock: products.filter((product) => Number(product.stock ?? product.inventory ?? 0) <= 0).length
+          ,pendingOrders: orders.filter((order) => ["PENDING", "PENDING PAYMENT", "PROCESSING"].includes(String(order.status || "").toUpperCase())).length
         });
 
         setRecentOrders(orders.slice(0, 5));
@@ -39,6 +47,12 @@ export default function Dashboard() {
       }
     }
     loadStats();
+    window.addEventListener("products-updated", loadStats);
+    window.addEventListener("orders-updated", loadStats);
+    return () => {
+      window.removeEventListener("products-updated", loadStats);
+      window.removeEventListener("orders-updated", loadStats);
+    };
   }, []);
 
   if (loading) {
@@ -97,6 +111,12 @@ export default function Dashboard() {
             <h3 className="text-xl font-extrabold mt-1">{stats.customersCount}</h3>
           </div>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        {[["Available Stock", stats.totalStock], ["Low Stock", stats.lowStock], ["Out of Stock", stats.outOfStock], ["Pending Orders", stats.pendingOrders]].map(([label, value]) => (
+          <div key={label} className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 rounded-3xl"><p className="text-[10px] text-stone-500 font-bold uppercase tracking-wider">{label}</p><p className="mt-2 text-2xl font-extrabold">{value}</p></div>
+        ))}
       </div>
 
       {/* Recent Orders */}

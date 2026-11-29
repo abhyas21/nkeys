@@ -5,10 +5,12 @@ import {
   createProduct,
   updateProduct,
   deleteProduct,
+  replaceProductImages,
   createCategory,
   getProductImageUrl
 } from "../services/database";
 import { useToast } from "../context/ToastContext";
+import { uploadProductImages } from "../lib/productImageStorage";
 import {
   Plus,
   Edit2,
@@ -22,27 +24,18 @@ import {
   IndianRupee
 } from "lucide-react";
 
-const DEFAULT_CATEGORIES = [
-  { id: "cat-metal", name: "Metal" },
-  { id: "cat-acrylic", name: "Acrylic" },
-  { id: "cat-pvc", name: "PVC" },
-  { id: "cat-rubber", name: "Rubber" },
-  { id: "cat-wooden", name: "Wooden" },
-  { id: "cat-anime", name: "Anime" },
-  { id: "cat-gaming", name: "Gaming" },
-  { id: "cat-custom", name: "Custom" },
-  { id: "cat-other", name: "Other" }
-];
-
 export default function ProductsManager() {
   const { addToast } = useToast();
   const formRef = useRef(null);
 
   const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
 
   // Form State
   const [formData, setFormData] = useState({
@@ -50,9 +43,20 @@ export default function ProductsManager() {
     description: "",
     price: "",
     discount_price: "",
-    stock: "20",
+    stock: "0",
     category_id: "",
-    images: [] // Up to 5 image URLs or Base64 strings
+    images: [],
+    is_active: true,
+    sku: "",
+    cost_price: "",
+    low_stock_threshold: "5",
+    weight_grams: "",
+    length: "",
+    width: "",
+    height: "",
+    thickness: "",
+    material: "",
+    specifications: ""
   });
 
   // Modal State for + Add New Category
@@ -70,20 +74,13 @@ export default function ProductsManager() {
     try {
       setLoading(true);
       const [prodData, catData] = await Promise.all([
-        getProducts(),
+        getProducts({ includeInactive: true, force: true }),
         getCategories()
       ]);
 
       setProducts(prodData || []);
 
-      // Merge database categories with default categories (case-insensitive deduplication)
-      const catMap = new Map();
-      DEFAULT_CATEGORIES.forEach((c) => catMap.set(c.name.toLowerCase(), c));
-      (catData || []).forEach((c) => catMap.set(c.name.toLowerCase(), c));
-      const mergedCategories = Array.from(catMap.values()).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
-      setCategories(mergedCategories);
+      setCategories((catData || []).sort((a, b) => a.name.localeCompare(b.name)));
     } catch (err) {
       console.error("Error loading products/categories:", err);
       if (addToast) addToast("Failed to load products");
@@ -93,7 +90,7 @@ export default function ProductsManager() {
   }
 
   // Handle Image Upload (up to 5 images)
-  const handleImageUpload = (e) => {
+  const handleImageUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
@@ -104,16 +101,13 @@ export default function ProductsManager() {
     }
 
     const filesToProcess = files.slice(0, remainingSlots);
-    filesToProcess.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData((prev) => ({
-          ...prev,
-          images: [...prev.images, reader.result].slice(0, 5)
-        }));
-      };
-      reader.readAsDataURL(file);
-    });
+    try {
+      const result = await uploadProductImages(filesToProcess);
+      setFormData((prev) => ({ ...prev, images: [...prev.images, ...result.urls].slice(0, 5) }));
+      if (result.warning && addToast) addToast(`Images saved with fallback: ${result.warning}`);
+    } catch (error) {
+      if (addToast) addToast(error.message || "Image upload failed");
+    }
   };
 
   const handleRemoveImage = (indexToRemove) => {
@@ -169,6 +163,7 @@ export default function ProductsManager() {
   // Edit Existing Product
   const handleEdit = (product) => {
     setEditingProduct(product);
+    setShowForm(true);
     const existingImages = [];
     if (product.image_url) existingImages.push(product.image_url);
     if (Array.isArray(product.gallery)) {
@@ -182,9 +177,20 @@ export default function ProductsManager() {
       description: product.description || "",
       price: product.price?.toString() || "",
       discount_price: product.discount_price?.toString() || "",
-      stock: (product.stock ?? product.inventory ?? 20).toString(),
+      stock: (product.stock ?? product.inventory ?? 0).toString(),
       category_id: product.category_id || product.categories?.id || "",
       images: existingImages.slice(0, 5)
+      ,is_active: product.is_active !== false,
+      sku: product.sku || "",
+      cost_price: product.cost_price?.toString() || "",
+      low_stock_threshold: product.low_stock_threshold?.toString() || "5",
+      weight_grams: product.weight_grams?.toString() || "",
+      length: product.length?.toString() || "",
+      width: product.width?.toString() || "",
+      height: product.height?.toString() || "",
+      thickness: product.thickness?.toString() || "",
+      material: product.material || "",
+      specifications: Object.entries(product.specifications || {}).map(([key, value]) => `${key}: ${value}`).join("\n")
     });
 
     formRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -192,14 +198,16 @@ export default function ProductsManager() {
 
   const handleCancelEdit = () => {
     setEditingProduct(null);
+    setShowForm(false);
     setFormData({
       name: "",
       description: "",
       price: "",
       discount_price: "",
-      stock: "20",
+      stock: "0",
       category_id: "",
       images: []
+      ,is_active: true, sku: "", cost_price: "", low_stock_threshold: "5", weight_grams: "", length: "", width: "", height: "", thickness: "", material: "", specifications: ""
     });
   };
 
@@ -240,16 +248,29 @@ export default function ProductsManager() {
         category_id: formData.category_id,
         image_url: formData.images[0] || "/hero-keychain.svg",
         gallery: formData.images
+        ,is_active: formData.is_active,
+        sku: formData.sku.trim() || null,
+        cost_price: formData.cost_price ? parseFloat(formData.cost_price) : null,
+        low_stock_threshold: parseInt(formData.low_stock_threshold, 10) || 0,
+        weight_grams: formData.weight_grams ? parseFloat(formData.weight_grams) : null,
+        length: formData.length ? parseFloat(formData.length) : null,
+        width: formData.width ? parseFloat(formData.width) : null,
+        height: formData.height ? parseFloat(formData.height) : null,
+        thickness: formData.thickness ? parseFloat(formData.thickness) : null,
+        material: formData.material.trim() || null,
+        specifications: Object.fromEntries(formData.specifications.split("\n").map((line) => line.split(":")).filter(([key, value]) => key?.trim() && value?.trim()).map(([key, ...value]) => [key.trim(), value.join(":").trim()]))
       };
 
       if (editingProduct) {
         await updateProduct(editingProduct.id, payload);
+        await replaceProductImages(editingProduct.id, formData.images);
         if (addToast) addToast("Product updated successfully!");
       } else {
-        await createProduct({
+        const newProduct = await createProduct({
           id: `prod-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
           ...payload
         });
+        await replaceProductImages(newProduct.id || payload.id, formData.images);
         if (addToast) addToast("Product created successfully!");
       }
 
@@ -266,15 +287,18 @@ export default function ProductsManager() {
   return (
     <div className="space-y-10 max-w-6xl mx-auto pb-16">
       {/* Header */}
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
         <h1 className="text-2xl font-bold font-serif text-stone-900">Products Management</h1>
         <p className="text-xs text-stone-500 mt-1">
           Add, edit, manage inventory, and categorize your storefront products.
         </p>
+        </div>
+        <button type="button" onClick={() => { setEditingProduct(null); setShowForm(true); }} className="inline-flex items-center gap-2 rounded-full bg-black px-5 py-3 text-sm font-bold text-white"><Plus size={16} /> Add Product</button>
       </div>
 
       {/* Product Form Card */}
-      <div
+      {showForm && <div
         ref={formRef}
         className="bg-white border border-stone-200 rounded-3xl p-6 sm:p-8 shadow-sm transition"
       >
@@ -309,6 +333,8 @@ export default function ProductsManager() {
             />
           </div>
 
+          <label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={formData.is_active} onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })} /> Active on storefront</label>
+
           {/* Pricing Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -342,6 +368,15 @@ export default function ProductsManager() {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {[['sku','SKU'], ['cost_price','Cost Price'], ['low_stock_threshold','Low Stock Alert'], ['weight_grams','Weight (grams)'], ['length','Length'], ['width','Width'], ['height','Height'], ['thickness','Thickness']].map(([key, label]) => (
+              <label key={key} className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">{label}</span><input type={key === 'sku' ? 'text' : 'number'} min={key === 'sku' ? undefined : '0'} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
+            ))}
+            <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Material</span><input value={formData.material} onChange={(e) => setFormData({ ...formData, material: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /></label>
+          </div>
+
+          <label className="block"><span className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">Specifications</span><textarea rows={4} value={formData.specifications} onChange={(e) => setFormData({ ...formData, specifications: e.target.value })} placeholder="Color: Black\nFinish: Matte" className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57]" /><span className="mt-1 block text-[11px] text-stone-400">One `Name: Value` specification per line.</span></label>
+
           {/* Clean Row: Total Stock Quantity & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Total Stock Quantity */}
@@ -355,7 +390,7 @@ export default function ProductsManager() {
                 min="0"
                 value={formData.stock}
                 onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
-                placeholder="20"
+                placeholder="0"
                 className="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-[#B08D57] transition shadow-xs"
               />
             </div>
@@ -442,7 +477,7 @@ export default function ProductsManager() {
                   <img
                     src={getProductImageUrl(imgSrc)}
                     alt={`Preview ${index + 1}`}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain p-1"
                   />
                   <button
                     type="button"
@@ -493,7 +528,7 @@ export default function ProductsManager() {
             }
           </button>
         </form>
-      </div>
+      </div>}
 
       {/* Modal Dialog: + Add New Category */}
       {isCategoryModalOpen && (
@@ -562,10 +597,14 @@ export default function ProductsManager() {
 
       {/* Existing Products List Table */}
       <div className="bg-white border border-stone-200 rounded-3xl p-6 sm:p-8 shadow-sm">
-        <div className="flex items-center justify-between pb-4 border-b border-stone-100 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-100 mb-6">
           <h2 className="text-lg font-bold font-serif text-stone-900">
             Catalog Inventory ({products.length})
           </h2>
+          <div className="flex flex-wrap gap-2">
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products" className="rounded-full border border-stone-200 px-4 py-2 text-xs" />
+            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="rounded-full border border-stone-200 px-4 py-2 text-xs"><option value="all">All Categories</option>{categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}</select>
+          </div>
         </div>
 
         {loading ? (
@@ -585,7 +624,7 @@ export default function ProductsManager() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
-                {products.map((prod) => {
+                {products.filter((prod) => (categoryFilter === "all" || String(prod.category_id) === String(categoryFilter)) && prod.name.toLowerCase().includes(search.toLowerCase())).map((prod) => {
                   const categoryName =
                     categories.find((c) => String(c.id) === String(prod.category_id))?.name ||
                     prod.categories?.name ||
@@ -597,7 +636,7 @@ export default function ProductsManager() {
                         <img
                           src={getProductImageUrl(prod.image_url)}
                           alt={prod.name}
-                          className="w-11 h-11 object-cover rounded-xl border border-stone-200 shrink-0"
+                          className="w-11 h-11 object-contain p-1 rounded-xl border border-stone-200 shrink-0"
                           onError={(e) => {
                             e.currentTarget.onerror = null;
                             e.currentTarget.src = "/hero-keychain.svg";
@@ -626,7 +665,8 @@ export default function ProductsManager() {
                         )}
                       </td>
                       <td className="py-3 text-xs font-bold text-stone-700">
-                        {prod.stock ?? prod.inventory ?? 0} units
+                        <span>{prod.stock ?? prod.inventory ?? 0} units</span>
+                        <span className={`ml-2 rounded-full px-2 py-1 text-[10px] ${prod.is_active === false ? "bg-stone-200 text-stone-500" : Number(prod.stock ?? 0) <= 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>{prod.is_active === false ? "Inactive" : Number(prod.stock ?? 0) <= 0 ? "Out of stock" : "Active"}</span>
                       </td>
                       <td className="py-3 text-right">
                         <div className="flex items-center justify-end gap-2">

@@ -28,13 +28,7 @@ export default function Checkout() {
   const [street2, setStreet2] = useState("");
   const [houseNumber, setHouseNumber] = useState("");
 
-  // Payment state
-  const [paymentMethod, setPaymentMethod] = useState("cod"); // cod or card
-
-  // Card details state
-  const [cardNo, setCardNo] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvv, setCardCvv] = useState("");
+  const paymentMethod = "cod";
 
   // Status & Error handling
   const [processing, setProcessing] = useState(false);
@@ -67,12 +61,6 @@ export default function Checkout() {
       setError("");
       setStep(2);
     } else if (step === 2) {
-      if (paymentMethod === "card") {
-        if (cardNo.replace(/\s/g, "").length !== 16 || cardExpiry.length !== 5 || cardCvv.length !== 3) {
-          setError("Please enter valid card details.");
-          return;
-        }
-      }
       setError("");
       setStep(3);
     }
@@ -306,11 +294,10 @@ export default function Checkout() {
 
               <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl my-4 text-center">
                 <p className="text-amber-900 font-semibold text-base">
-                  Online Payment Integration Coming Soon!
+                  Cash on Delivery
                 </p>
                 <p className="text-amber-800 text-sm mt-1">
-                  After clicking <strong>Place Order</strong>, your order will be submitted directly. 
-                  Please message us on WhatsApp/Phone at <strong className="underline font-bold">8074445067</strong> or wait for our team to contact you to confirm payment and delivery details.
+                  Your order will be submitted with cash payment due on delivery. Our team may contact you to confirm the delivery details.
                 </p>
               </div>
 
@@ -350,7 +337,7 @@ export default function Checkout() {
                 <div className="border-b border-stone-100 dark:border-stone-800 pb-3">
                   <h4 className="text-xs font-extrabold uppercase text-stone-400 tracking-wider mb-2">Payment Option</h4>
                   <p className="text-xs text-stone-700 dark:text-stone-300">
-                    {paymentMethod === "cod" ? "Cash on Delivery (COD)" : "Debit / Credit Card"}
+                    Cash on Delivery (COD)
                   </p>
                 </div>
 

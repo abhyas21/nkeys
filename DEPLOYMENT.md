@@ -37,12 +37,11 @@ This guide outlines the steps to deploy the shared Supabase backend, compile the
 
 1. **Create Razorpay Account:**
    - Sign up at [Razorpay](https://razorpay.com).
-2. **Get Test Keys:**
-   - Go to **Settings -> API Keys** in the Razorpay Dashboard.
-   - Replace the test key in [`src/services/razorpay.js`](file:///c:/Users/Abhyas/projects/nkeys/src/services/razorpay.js) with your publishable key:
-     ```javascript
-     key: "rzp_test_yourkeyhere"
-     ```
+2. **Configure the public key:**
+   - Add `VITE_RAZORPAY_KEY_ID=rzp_test_...` to the hosting environment.
+   - Never put the Razorpay secret in Vite variables or frontend code.
+   - Create Razorpay orders, verify signatures, and process webhooks in a Supabase Edge Function using server-only secrets: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`.
+   - Do not mark an order paid from the browser callback alone.
 
 ---
 

@@ -18,8 +18,13 @@ export function loadRazorpay() {
 }
 
 export function openRazorpayCheckout({ amount, orderId, name, email, phone, onSuccess, onFailure }) {
+  const key = import.meta.env.VITE_RAZORPAY_KEY_ID;
+  if (!key || key.includes("dummy")) {
+    onFailure?.(new Error("Razorpay is not configured. Configure VITE_RAZORPAY_KEY_ID and server-side signature verification first."));
+    return null;
+  }
   const options = {
-    key: "rzp_test_dummykey123456",
+    key,
     amount: Math.round(amount * 100),
     currency: "INR",
     name: "NKeys Store",

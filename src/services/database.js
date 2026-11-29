@@ -115,20 +115,23 @@ export async function deleteCategory(id) {
 }
 
 // 2. Products
-export async function getProducts() {
+export async function getProducts({ includeInactive = false, force = false } = {}) {
   const now = Date.now();
-  if (productsCache.data && (now - productsCache.timestamp < CACHE_TTL)) {
-    return productsCache.data;
+  if (!force && productsCache.data && (now - productsCache.timestamp < CACHE_TTL)) {
+    return includeInactive ? productsCache.data : productsCache.data.filter((product) => product.is_active !== false);
   }
 
-  const { data, error } = await supabase
+  let query = supabase
     .from("products")
-    .select("*, categories(*)")
+    .select("*, categories(*), product_images(*)")
     .order("created_at", { ascending: false });
+  if (!includeInactive) query = query.eq("is_active", true);
+  const { data, error } = await query;
 
   if (error) {
     console.error("Error fetching products:", error);
-    return productsCache.data || [];
+    productsCache = { data: [], timestamp: 0 };
+    return [];
   }
 
   const formatted = (data || []).map((p) => ({
@@ -144,15 +147,28 @@ export async function getProducts() {
   }));
 
   productsCache = { data: formatted, timestamp: now };
-  return formatted;
+  return includeInactive ? formatted : formatted.filter((product) => product.is_active !== false);
+}
+
+export function subscribeToProductChanges(onChange) {
+  const channel = supabase
+    .channel("nkeys-product-sync")
+    .on("postgres_changes", { event: "*", schema: "public", table: "products" }, () => {
+      clearCache();
+      onChange?.();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "product_images" }, () => {
+      clearCache();
+      onChange?.();
+    })
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }
 
 export async function createProduct(product) {
   clearCache();
   const slug = product.slug || (product.name || "product").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const dStock = Number(product.stock_d ?? 10);
-  const kStock = Number(product.stock_k ?? 10);
-  const totalStock = Number(product.stock ?? (dStock + kStock));
+  const totalStock = Math.max(0, Number(product.stock ?? product.inventory ?? 0));
 
   const targetImage = product.image_url || product.imageUrl || product.image || "/hero-keychain.svg";
   let processedImageUrl = targetImage;
@@ -169,13 +185,11 @@ export async function createProduct(product) {
     slug,
     stock: totalStock,
     inventory: totalStock,
-    stock_d: dStock,
-    stock_k: kStock,
     price: Number(product.price || 0),
     discount_price: product.discount_price ? Number(product.discount_price) : null,
     image_url: processedImageUrl || targetImage,
     image: processedImageUrl || targetImage,
-    is_active: true
+    is_active: product.is_active !== false
   };
 
   const dbPayload = {
@@ -184,11 +198,10 @@ export async function createProduct(product) {
     description: cleanProduct.description || cleanProduct.name,
     price: cleanProduct.price,
     discount_price: cleanProduct.discount_price,
-    stock_d: cleanProduct.stock_d,
-    stock_k: cleanProduct.stock_k,
+    stock: cleanProduct.stock,
     category_id: cleanProduct.category_id,
     image_url: cleanProduct.image_url,
-    is_active: true
+    is_active: product.is_active !== false
   };
 
   console.log("[DIAGNOSTIC 2 - database.js createProduct]", {
@@ -218,9 +231,11 @@ export async function createProduct(product) {
   }
 
   // Always sync locally so new products appear instantly in all views
-  const currentLocal = readDemo(demoKey, []);
-  const updatedLocal = [cleanProduct, ...currentLocal.filter((p) => p.id !== cleanProduct.id)];
-  writeDemo(demoKey, updatedLocal);
+  if (demoMode) {
+    const currentLocal = readDemo(demoKey, []);
+    const updatedLocal = [cleanProduct, ...currentLocal.filter((p) => p.id !== cleanProduct.id)];
+    writeDemo(demoKey, updatedLocal);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "create", product: cleanProduct } }));
@@ -230,9 +245,8 @@ export async function createProduct(product) {
 }
 
 export async function updateProduct(id, product) {
-  const dStock = Number(product.stock_d ?? 10);
-  const kStock = Number(product.stock_k ?? 10);
-  const totalStock = Number(product.stock ?? (dStock + kStock));
+  clearCache();
+  const totalStock = Math.max(0, Number(product.stock ?? product.inventory ?? 0));
 
   const targetImage = product.image_url || product.imageUrl || product.image || "/hero-keychain.svg";
   let processedImageUrl = targetImage;
@@ -248,8 +262,7 @@ export async function updateProduct(id, product) {
     ...product,
     stock: totalStock,
     inventory: totalStock,
-    stock_d: dStock,
-    stock_k: kStock,
+    stock: totalStock,
     price: Number(product.price || 0),
     discount_price: product.discount_price ? Number(product.discount_price) : null,
     image_url: processedImageUrl || targetImage,
@@ -261,8 +274,7 @@ export async function updateProduct(id, product) {
     description: cleanProduct.description || cleanProduct.name,
     price: cleanProduct.price,
     discount_price: cleanProduct.discount_price,
-    stock_d: cleanProduct.stock_d,
-    stock_k: cleanProduct.stock_k,
+    stock: cleanProduct.stock,
     category_id: cleanProduct.category_id,
     image_url: cleanProduct.image_url,
     is_active: cleanProduct.is_active
@@ -289,9 +301,11 @@ export async function updateProduct(id, product) {
     console.warn("Supabase updateProduct exception notice:", err);
   }
 
-  const currentLocal = readDemo(demoKey, []);
-  const updatedLocal = currentLocal.map((item) => (item.id === id ? { ...item, ...cleanProduct } : item));
-  writeDemo(demoKey, updatedLocal);
+  if (demoMode) {
+    const currentLocal = readDemo(demoKey, []);
+    const updatedLocal = currentLocal.map((item) => (item.id === id ? { ...item, ...cleanProduct } : item));
+    writeDemo(demoKey, updatedLocal);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "update", id } }));
@@ -320,9 +334,11 @@ export async function deleteProduct(id) {
     console.warn("Supabase deleteProduct exception notice:", err);
   }
 
-  const currentLocal = readDemo(demoKey, []);
-  const updatedLocal = currentLocal.filter((product) => String(product.id) !== String(id));
-  writeDemo(demoKey, updatedLocal);
+  if (demoMode) {
+    const currentLocal = readDemo(demoKey, []);
+    const updatedLocal = currentLocal.filter((product) => String(product.id) !== String(id));
+    writeDemo(demoKey, updatedLocal);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "delete", id } }));
@@ -335,24 +351,16 @@ export async function deleteProduct(id) {
 }
 
 export async function replaceProductImages(productId, imageUrls) {
+  clearCache();
   const urls = (Array.isArray(imageUrls) ? imageUrls : []).filter(Boolean);
 
-  try {
-    const products = readDemo(demoKey, []);
-    writeDemo(
-      demoKey,
-      products.map((product) =>
-        product.id === productId
-          ? {
-              ...product,
-              gallery: urls,
-              product_images: urls.map((image_url, sort_order) => ({ image_url, sort_order }))
-            }
-          : product
-      )
-    );
-  } catch (e) {
-    console.warn("Local storage gallery update notice:", e);
+  if (demoMode) {
+    try {
+      const products = readDemo(demoKey, []);
+      writeDemo(demoKey, products.map((product) => product.id === productId ? { ...product, gallery: urls, product_images: urls.map((image_url, sort_order) => ({ image_url, sort_order })) } : product));
+    } catch (e) {
+      console.warn("Local storage gallery update notice:", e);
+    }
   }
 
   try {
@@ -361,7 +369,7 @@ export async function replaceProductImages(productId, imageUrls) {
       const rows = urls.map((image_url, sort_order) => ({
         id: `img-${Date.now()}-${sort_order}`,
         product_id: productId,
-        image_url: image_url.length > 2000 ? "/hero-keychain.svg" : image_url,
+        image_url,
         sort_order
       }));
       await supabase.from("product_images").insert(rows);
@@ -380,6 +388,18 @@ export async function getProductImages(productId) {
     .select("*")
     .eq("product_id", productId)
     .order("sort_order", { ascending: true });
+  if (error) throw error;
+  return data;
+}
+
+export async function getProductReviews(productId) {
+  const { data, error } = await supabase.from("review_entries").select("*").eq("product_id", productId).eq("status", "published").order("created_at", { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function createProductReview(review) {
+  const { data, error } = await supabase.from("review_entries").insert([{ ...review, status: "pending" }]).select().single();
   if (error) throw error;
   return data;
 }
@@ -542,7 +562,7 @@ export async function getUserOrders(userOrEmail) {
   }
 
   // Also query local fallback items
-  const localOrders = readDemo(demoOrdersKey, []);
+  const localOrders = demoMode ? readDemo(demoOrdersKey, []) : [];
   const map = new Map();
 
   supabaseOrders.forEach((o) => map.set(String(o.id), o));
@@ -577,7 +597,7 @@ export async function getOrders(userOrEmail = null) {
     console.warn("Supabase getOrders notice:", err);
   }
 
-  const localOrders = readDemo(demoOrdersKey, []);
+  const localOrders = demoMode ? readDemo(demoOrdersKey, []) : [];
   const map = new Map();
 
   supabaseOrders.forEach((o) => {
@@ -642,6 +662,23 @@ export async function createOrder(order, items = []) {
     status: cleanOrder.status
   };
 
+  const atomicItems = items.map((item) => ({
+    id: item.id || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+    product_id: item.product_id,
+    quantity: Number(item.quantity || 1)
+  }));
+
+  const { data: atomicOrder, error: atomicError } = await supabase.rpc("create_order_with_stock", {
+    order_payload: { ...dbPayload, payment_method: order.payment_method || "COD" },
+    items_payload: atomicItems
+  });
+  if (!atomicError && atomicOrder) {
+    clearCache();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("products-updated"));
+    return { ...atomicOrder, order_items: items.map((item, index) => ({ ...item, id: atomicItems[index].id, order_id: atomicOrder.id })) };
+  }
+  if (atomicError) throw atomicError;
+
   let savedOrder = null;
   let supabaseError = null;
 
@@ -691,9 +728,11 @@ export async function createOrder(order, items = []) {
     }))
   };
 
-  const currentLocal = readDemo(demoOrdersKey, []);
-  const updatedLocal = [orderWithItems, ...currentLocal.filter((o) => String(o.id) !== String(cleanOrder.id))];
-  writeDemo(demoOrdersKey, updatedLocal);
+  if (demoMode) {
+    const currentLocal = readDemo(demoOrdersKey, []);
+    const updatedLocal = [orderWithItems, ...currentLocal.filter((o) => String(o.id) !== String(cleanOrder.id))];
+    writeDemo(demoOrdersKey, updatedLocal);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("orders-updated", { detail: { action: "create", order: orderWithItems } }));
@@ -704,12 +743,39 @@ export async function createOrder(order, items = []) {
 
 export async function updateOrderStatus(orderId, newStatus) {
   const cleanStatus = String(newStatus).toUpperCase();
-
+  const validTransitions = {
+    "PENDING PAYMENT": ["PAID", "PAYMENT FAILED", "CANCELLED"],
+    PAID: ["PROCESSING", "CANCELLED", "REFUND INITIATED"],
+    PROCESSING: ["PACKED", "CANCELLED"],
+    PACKED: ["SHIPPED"],
+    SHIPPED: ["OUT FOR DELIVERY", "RETURN REQUESTED"],
+    "OUT FOR DELIVERY": ["DELIVERED", "RETURN REQUESTED"],
+    DELIVERED: ["RETURN REQUESTED"],
+    "PAYMENT FAILED": ["PENDING PAYMENT", "CANCELLED"],
+    CANCELLED: [],
+    "RETURN REQUESTED": ["RETURNED"],
+    RETURNED: ["REFUND INITIATED"],
+    "REFUND INITIATED": ["REFUNDED"],
+    REFUNDED: []
+  };
+  const { data: current, error: currentError } = await supabase.from("orders").select("status,status_history").eq("id", orderId).single();
+  if (currentError) throw currentError;
+  if (current.status !== cleanStatus && !(validTransitions[current.status] || []).includes(cleanStatus)) {
+    throw new Error(`Invalid order status transition: ${current.status} -> ${cleanStatus}`);
+  }
+  if (["PAYMENT FAILED", "CANCELLED", "RETURNED"].includes(cleanStatus) && current.status !== cleanStatus) {
+    const { error: releaseError } = await supabase.rpc("release_order_stock", { target_order_id: orderId });
+    if (releaseError) throw releaseError;
+  }
+  const history = Array.isArray(current.status_history) ? current.status_history : [];
+  const changedAt = new Date().toISOString();
+  const { data: authData } = await supabase.auth.getUser();
   const { data, error } = await supabase
     .from("orders")
     .update({
       status: cleanStatus,
-      updated_at: new Date().toISOString()
+      updated_at: new Date().toISOString(),
+      status_history: [...history, { status: cleanStatus, changed_at: changedAt, changed_by: authData?.user?.id || null }]
     })
     .eq("id", orderId)
     .select();
@@ -720,11 +786,11 @@ export async function updateOrderStatus(orderId, newStatus) {
   }
 
   // Update local demo storage as well
-  const localOrders = readDemo(demoOrdersKey, []);
-  const updatedLocal = localOrders.map((o) =>
-    String(o.id) === String(orderId) ? { ...o, status: cleanStatus, order_status: cleanStatus } : o
-  );
-  writeDemo(demoOrdersKey, updatedLocal);
+  if (demoMode) {
+    const localOrders = readDemo(demoOrdersKey, []);
+    const updatedLocal = localOrders.map((o) => String(o.id) === String(orderId) ? { ...o, status: cleanStatus, order_status: cleanStatus } : o);
+    writeDemo(demoOrdersKey, updatedLocal);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("orders-updated", { detail: { orderId, status: cleanStatus } }));

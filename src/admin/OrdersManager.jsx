@@ -87,6 +87,17 @@ export default function OrdersManager() {
     }
   };
 
+  const handlePaymentStatusChange = async (orderId, paymentStatus) => {
+    try {
+      const { error: updateError } = await supabase.from("orders").update({ payment_status: paymentStatus }).eq("id", orderId);
+      if (updateError) throw updateError;
+      setOrders((previous) => previous.map((order) => order.id === orderId ? { ...order, payment_status: paymentStatus } : order));
+      setMsg(`Payment status updated to ${paymentStatus}.`);
+    } catch (error) {
+      setError(`Failed to update payment status: ${error.message}`);
+    }
+  };
+
   const filteredOrders = orders.filter((ord) => {
     const matchesSearch =
       ord.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -168,12 +179,7 @@ export default function OrdersManager() {
             className="rounded-full border border-stone-200 bg-stone-50 px-4 py-2 text-xs text-stone-900 dark:border-stone-800 dark:bg-stone-855 dark:text-stone-100 outline-none appearance-none pr-8 bg-[url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22currentColor%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22m6 9 6 6 6-6%22/></svg>')] bg-no-repeat bg-[position:right_1rem_center]"
           >
             <option value="all">All Statuses</option>
-            <option value="PENDING">PENDING</option>
-            <option value="CONFIRMED">CONFIRMED</option>
-            <option value="PACKED">PACKED</option>
-            <option value="SHIPPED">SHIPPED</option>
-            <option value="DELIVERED">DELIVERED</option>
-            <option value="CANCELLED">CANCELLED</option>
+            {['PENDING PAYMENT','PAID','PROCESSING','PACKED','SHIPPED','OUT FOR DELIVERY','DELIVERED','PAYMENT FAILED','CANCELLED','RETURN REQUESTED','RETURNED','REFUND INITIATED','REFUNDED'].map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
         </div>
       </div>
@@ -221,13 +227,9 @@ export default function OrdersManager() {
                           onChange={(e) => handleStatusChange(ord.id, e.target.value)}
                           className={`rounded-full border px-3 py-1.5 font-bold uppercase tracking-wider text-[10px] outline-none transition cursor-pointer ${getStatusClass(ord.status || ord.order_status)}`}
                         >
-                          <option value="PENDING">PENDING</option>
-                          <option value="CONFIRMED">CONFIRMED</option>
-                          <option value="PACKED">PACKED</option>
-                          <option value="SHIPPED">SHIPPED</option>
-                          <option value="DELIVERED">DELIVERED</option>
-                          <option value="CANCELLED">CANCELLED</option>
+                          {['PENDING PAYMENT','PAID','PROCESSING','PACKED','SHIPPED','OUT FOR DELIVERY','DELIVERED','PAYMENT FAILED','CANCELLED','RETURN REQUESTED','RETURNED','REFUND INITIATED','REFUNDED'].map((status) => <option key={status} value={status}>{status}</option>)}
                         </select>
+                        <select value={ord.payment_status || "Pending"} onChange={(e) => handlePaymentStatusChange(ord.id, e.target.value)} className="ml-2 rounded-full border px-2 py-1 text-[10px] font-bold"><option>Pending</option><option>Paid</option><option>Failed</option><option>Refunded</option></select>
                       </div>
                     </td>
                     <td className="p-4 pr-6 text-center">
@@ -278,12 +280,7 @@ export default function OrdersManager() {
                     onChange={(e) => handleStatusChange(ord.id, e.target.value)}
                     className={`rounded-full border px-3 py-1 font-bold uppercase tracking-wider text-[10px] outline-none transition ${getStatusClass(ord.status)}`}
                   >
-                    <option value="PENDING">PENDING</option>
-                    <option value="CONFIRMED">CONFIRMED</option>
-                    <option value="PACKED">PACKED</option>
-                    <option value="SHIPPED">SHIPPED</option>
-                    <option value="DELIVERED">DELIVERED</option>
-                    <option value="CANCELLED">CANCELLED</option>
+                    {['PENDING PAYMENT','PAID','PROCESSING','PACKED','SHIPPED','OUT FOR DELIVERY','DELIVERED','PAYMENT FAILED','CANCELLED','RETURN REQUESTED','RETURNED','REFUND INITIATED','REFUNDED'].map((status) => <option key={status} value={status}>{status}</option>)}
                   </select>
 
                   <button
@@ -327,12 +324,7 @@ export default function OrdersManager() {
                   onChange={(e) => handleStatusChange(selectedOrder.id, e.target.value)}
                   className={`rounded-full border px-3 py-1.5 font-bold uppercase tracking-wider text-[10px] outline-none transition cursor-pointer ${getStatusClass(selectedOrder.status)}`}
                 >
-                  <option value="PENDING">PENDING</option>
-                  <option value="CONFIRMED">CONFIRMED</option>
-                  <option value="PACKED">PACKED</option>
-                  <option value="SHIPPED">SHIPPED</option>
-                  <option value="DELIVERED">DELIVERED</option>
-                  <option value="CANCELLED">CANCELLED</option>
+                  {['PENDING PAYMENT','PAID','PROCESSING','PACKED','SHIPPED','OUT FOR DELIVERY','DELIVERED','PAYMENT FAILED','CANCELLED','RETURN REQUESTED','RETURNED','REFUND INITIATED','REFUNDED'].map((status) => <option key={status} value={status}>{status}</option>)}
                 </select>
               </div>
 

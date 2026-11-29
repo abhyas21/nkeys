@@ -17,9 +17,11 @@ export default function ProductCard({
 
   const liked = isLikedProduct(product?.id);
   const isOutOfStock = Number(product?.inventory ?? product?.stock ?? 0) <= 0;
-  const hasSalePrice = Number(product?.compareAtPrice || 0) > Number(product?.price || 0);
+  const sellingPrice = Number(product?.discount_price || product?.price || 0);
+  const mrp = Number(product?.compareAtPrice || product?.price || 0);
+  const hasSalePrice = sellingPrice < mrp;
   const discountPercent = hasSalePrice
-    ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
+    ? Math.round(((mrp - sellingPrice) / mrp) * 100)
     : 0;
 
   const targetLink = `/products/${product?.slug || product?.id}`;
@@ -66,7 +68,7 @@ export default function ProductCard({
           alt={product?.name || "Product"}
           loading="lazy"
           decoding="async"
-          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+          className="h-full w-full object-contain p-4 group-hover:scale-105 transition-transform duration-300"
           onError={(e) => {
             e.currentTarget.onerror = null;
             e.currentTarget.src = "/hero-keychain.svg";
@@ -103,11 +105,11 @@ export default function ProductCard({
         <div className="mt-auto flex items-center justify-between pt-2 border-t border-stone-100">
           <div className="flex items-baseline gap-2">
             <span className="text-xl font-extrabold text-[#1A1918]">
-              {formatMoney ? formatMoney(product?.price) : `₹${product?.discount_price || product?.price}`}
+              {formatMoney ? formatMoney(sellingPrice) : `₹${sellingPrice}`}
             </span>
             {hasSalePrice && formatMoney ? (
               <span className="text-xs text-stone-400 line-through">
-                {formatMoney(product.compareAtPrice)}
+                {formatMoney(mrp)}
               </span>
             ) : null}
           </div>

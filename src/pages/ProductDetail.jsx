@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { supabase } from "../services/supabase";
-import { getProducts, getProductImages, toggleWishlist, getWishlist, getProductImageUrl } from "../services/database";
+import { getProducts, getProductImages, getProductReviews, createProductReview, getOrders, toggleWishlist, getWishlist, getProductImageUrl, subscribeToProductChanges } from "../services/database";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useToast } from "../context/ToastContext";
@@ -26,18 +26,11 @@ export default function ProductDetail() {
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
 
-  // Variant States
-  const [selectedColor, setSelectedColor] = useState("Silver");
-  const [selectedSize, setSelectedSize] = useState("Standard");
-
   // Tab State
   const [activeTab, setActiveTab] = useState("description");
 
   // Local Review State
-  const [localReviews, setLocalReviews] = useState([
-    { id: 1, user: "Abhyas", rating: 5, comment: "Incredible engraving quality, feels premium and solid!", date: "2026-08-01" },
-    { id: 2, user: "Nikhita", rating: 4, comment: "Looks great on my car keys, slight delay in shipping but worth it.", date: "2026-07-28" }
-  ]);
+  const [localReviews, setLocalReviews] = useState([]);
   const [newComment, setNewComment] = useState("");
   const [newRating, setNewRating] = useState(5);
 
@@ -53,6 +46,7 @@ export default function ProductDetail() {
           const { data, error } = await supabase
             .from("products")
             .select("*, categories(*), product_images(*)")
+            .eq("is_active", true)
             .or(`id.eq.${searchId},slug.eq.${searchId},name.ilike.${searchId}`);
 
           if (!error && data && data.length > 0) {
@@ -76,6 +70,12 @@ export default function ProductDetail() {
 
         if (found) {
           setProduct(found);
+          try {
+            const reviews = await getProductReviews(found.id);
+            setLocalReviews(reviews.map((review) => ({ ...review, user: review.author_name || "Verified customer", date: review.created_at?.slice(0, 10) })));
+          } catch {
+            setLocalReviews([]);
+          }
           setActiveImage(found.image_url || found.image || "/hero-keychain.svg");
           try {
             const gallery = await getProductImages(found.id);
@@ -88,6 +88,10 @@ export default function ProductDetail() {
             const wish = await getWishlist(user.id);
             setIsWish(wish.some((w) => String(w.product_id) === String(found.id)));
           }
+        } else {
+          setProduct(null);
+          setImages([]);
+          setActiveImage("");
         }
       } catch (err) {
         console.error(err);
@@ -96,6 +100,8 @@ export default function ProductDetail() {
       }
     }
     loadProductData();
+    const unsubscribe = subscribeToProductChanges(loadProductData);
+    return unsubscribe;
   }, [id, user]);
 
   const handleWishlist = async () => {
@@ -109,22 +115,29 @@ export default function ProductDetail() {
     addToast(res.added ? "Added to wishlist!" : "Removed from wishlist");
   };
 
-  const handleAddReview = (e) => {
+  const handleAddReview = async (e) => {
     e.preventDefault();
     if (!newComment.trim()) {
       addToast("Review comment cannot be empty", "error");
       return;
     }
-    const review = {
-      id: Date.now(),
-      user: user?.name || "Guest User",
-      rating: newRating,
-      comment: newComment,
-      date: new Date().toISOString().split("T")[0]
-    };
-    setLocalReviews((prev) => [review, ...prev]);
-    setNewComment("");
-    addToast("Review submitted successfully!");
+    if (!user) {
+      addToast("Please sign in to submit a review", "error");
+      return;
+    }
+    const orders = await getOrders(user);
+    const purchasedOrder = orders.find((order) => order.payment_status === "Paid" && (order.order_items || []).some((item) => String(item.product_id) === String(product.id)));
+    if (!purchasedOrder) {
+      addToast("Only verified purchasers can review this product.", "error");
+      return;
+    }
+    try {
+      await createProductReview({ id: `review-${Date.now()}`, product_id: product.id, user_id: user.id, order_id: purchasedOrder.id, rating: newRating, comment: newComment.trim(), title: "" });
+      setNewComment("");
+      addToast("Review submitted for moderation.");
+    } catch (error) {
+      addToast(error.message || "Review could not be submitted.", "error");
+    }
   };
 
   if (loading) {
@@ -152,7 +165,9 @@ export default function ProductDetail() {
     );
   }
 
-  const isOutOfStock = ((product.stock_d || 0) + (product.stock_k || 0)) <= 0;
+  const availableStock = Number(product.stock ?? product.inventory ?? ((product.stock_d || 0) + (product.stock_k || 0)));
+  const maxQuantity = product.per_order_limit ? Math.min(availableStock, product.per_order_limit) : availableStock;
+  const isOutOfStock = availableStock <= 0 || product.is_active === false;
 
   return (
     <div className="space-y-8 animate-fade-in max-w-[1800px] w-full mx-auto">
@@ -170,7 +185,7 @@ export default function ProductDetail() {
             <img
               src={getProductImageUrl(activeImage)}
               alt={product.name}
-              className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-110"
+              className="w-full h-full object-contain p-4 transition-transform duration-300 ease-out group-hover:scale-105"
             />
           </div>
           {/* Thumbnail Gallery Row (Up to 5 thumbnails) */}
@@ -201,7 +216,7 @@ export default function ProductDetail() {
                         : "border-stone-200 dark:border-stone-800 opacity-70 hover:opacity-100"
                     }`}
                   >
-                    <img src={getProductImageUrl(imgUrl)} alt="" className="w-full h-full object-cover" />
+                    <img src={getProductImageUrl(imgUrl)} alt="" className="w-full h-full object-contain p-1" />
                   </button>
                 ))}
               </div>
@@ -228,45 +243,6 @@ export default function ProductDetail() {
 
             <p className="text-sm leading-relaxed text-stone-600 dark:text-stone-400">{product.description}</p>
             
-            {/* Color variants selector */}
-            <div className="space-y-2 pt-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-stone-500">Keychain Ring Hardware</span>
-              <div className="flex gap-2">
-                {["Silver", "Gold", "Black Matte"].map((col) => (
-                  <button
-                    key={col}
-                    onClick={() => setSelectedColor(col)}
-                    className={`px-4 py-2 rounded-full border text-xs font-semibold tracking-wide transition ${
-                      selectedColor === col
-                        ? "border-stone-950 bg-stone-950 text-white dark:border-white dark:bg-white dark:text-stone-950"
-                        : "border-stone-200 text-stone-600 dark:border-stone-800 dark:text-stone-400"
-                    }`}
-                  >
-                    {col}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Size variants selector */}
-            <div className="space-y-2 pt-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-stone-500">Size Profile</span>
-              <div className="flex gap-2">
-                {["Standard", "Large (+₹50)"].map((sz) => (
-                  <button
-                    key={sz}
-                    onClick={() => setSelectedSize(sz)}
-                    className={`px-4 py-2 rounded-full border text-xs font-semibold tracking-wide transition ${
-                      selectedSize === sz
-                        ? "border-stone-950 bg-stone-950 text-white dark:border-white dark:bg-white dark:text-stone-950"
-                        : "border-stone-200 text-stone-600 dark:border-stone-800 dark:text-stone-400"
-                    }`}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* Pricing Summary / Actions */}
@@ -278,7 +254,7 @@ export default function ProductDetail() {
                 <div className="flex items-center gap-3 border border-stone-200 dark:border-stone-700 rounded-full px-4 py-1.5">
                   <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="font-bold text-sm text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white">-</button>
                   <span className="font-bold text-sm text-stone-900 dark:text-stone-100">{quantity}</span>
-                  <button onClick={() => setQuantity(Math.min((product.stock_d || 0) + (product.stock_k || 0), quantity + 1))} className="font-bold text-sm text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white">+</button>
+                  <button onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))} disabled={quantity >= maxQuantity} className="font-bold text-sm text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white disabled:opacity-40">+</button>
                 </div>
               </div>
             )}
@@ -348,25 +324,19 @@ export default function ProductDetail() {
         {/* Tab Panel contents */}
         {activeTab === "description" && (
           <div className="text-xs text-stone-500 leading-relaxed max-w-2xl space-y-2">
-            <p>Our keychains undergo a 4-step detailing process: precision cutting, surface coating, micro-fine detailing, and double finishing checks. Ideal for keys, backpacks, luggage identifiers, and bespoke gift arrangements.</p>
+            <p>{product.description || "No description available."}</p>
           </div>
         )}
 
         {activeTab === "specifications" && (
-          <div className="max-w-md text-xs space-y-3">
-            <div className="flex justify-between border-b border-stone-100 pb-2">
-              <span className="text-stone-400 font-semibold uppercase tracking-wider">Material</span>
-              <span className="font-bold text-stone-900 dark:text-stone-100">Stainless Steel / High-Impact Acrylic</span>
+            <div className="max-w-md text-xs space-y-3">
+              <h3 className="text-sm font-bold uppercase tracking-wider">Specifications</h3>
+              {Object.entries(product.specifications || {}).filter(([, value]) => String(value || "").trim()).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4 border-b border-stone-100 pb-2"><span className="text-stone-400 font-semibold uppercase tracking-wider">{label.replace(/_/g, " ")}</span><span className="font-bold text-right">{value}</span></div>
+              ))}
+              {product.material ? <div className="flex justify-between gap-4 border-b border-stone-100 pb-2"><span className="text-stone-400 font-semibold uppercase tracking-wider">Material</span><span className="font-bold">{product.material}</span></div> : null}
+              {!product.material && !Object.keys(product.specifications || {}).length ? <p className="text-stone-500">No specifications yet.</p> : null}
             </div>
-            <div className="flex justify-between border-b border-stone-100 pb-2">
-              <span className="text-stone-400 font-semibold uppercase tracking-wider">Engraving Type</span>
-              <span className="font-bold text-stone-900 dark:text-stone-100">Deep Laser Etching</span>
-            </div>
-            <div className="flex justify-between border-b border-stone-100 pb-2">
-              <span className="text-stone-400 font-semibold uppercase tracking-wider">Weight</span>
-              <span className="font-bold text-stone-900 dark:text-stone-100">18 - 25 grams</span>
-            </div>
-          </div>
         )}
 
         {activeTab === "reviews" && (
@@ -374,8 +344,8 @@ export default function ProductDetail() {
             {/* Star Breakdown */}
             <div className="md:col-span-1 bg-stone-50 dark:bg-stone-850 p-6 rounded-3xl space-y-4 border border-stone-150">
               <h4 className="font-extrabold text-sm uppercase tracking-wider">Ratings Summary</h4>
-              <div className="flex items-center gap-2">
-                <span className="text-3xl font-extrabold">4.5</span>
+                    <div className="flex items-center gap-2">
+                <span className="text-3xl font-extrabold">{localReviews.length ? (localReviews.reduce((sum, review) => sum + review.rating, 0) / localReviews.length).toFixed(1) : "—"}</span>
                 <div>
                   <div className="flex text-stone-950 dark:text-white">
                     <Star size={14} className="fill-current" />
@@ -384,27 +354,11 @@ export default function ProductDetail() {
                     <Star size={14} className="fill-current" />
                     <Star size={14} />
                   </div>
-                  <span className="text-[10px] text-stone-400 font-semibold uppercase tracking-wider">Based on {localReviews.length} reviews</span>
+                  <span className="text-[10px] text-stone-400 font-semibold uppercase tracking-wider">{localReviews.length ? `Based on ${localReviews.length} reviews` : "No reviews yet."}</span>
                 </div>
               </div>
 
-              {/* Progress bars */}
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between text-stone-500">
-                  <span>5 stars</span>
-                  <div className="flex-1 mx-3 h-1 bg-stone-200 dark:bg-stone-800 rounded-full overflow-hidden">
-                    <div className="bg-stone-950 dark:bg-white h-full w-[80%]" />
-                  </div>
-                  <span>80%</span>
-                </div>
-                <div className="flex items-center justify-between text-stone-500">
-                  <span>4 stars</span>
-                  <div className="flex-1 mx-3 h-1 bg-stone-200 dark:bg-stone-800 rounded-full overflow-hidden">
-                    <div className="bg-stone-950 dark:bg-white h-full w-[20%]" />
-                  </div>
-                  <span>20%</span>
-                </div>
-              </div>
+              {!localReviews.length ? <p className="text-sm text-stone-500">No reviews yet.</p> : null}
             </div>
 
             {/* List and Submission Form */}
@@ -440,7 +394,7 @@ export default function ProductDetail() {
 
               {/* Reviews List */}
               <div className="space-y-4">
-                {localReviews.map((rev) => (
+                {localReviews.length ? localReviews.map((rev) => (
                   <div key={rev.id} className="border-b border-stone-150 pb-4 space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-xs">{rev.user}</span>
@@ -453,7 +407,7 @@ export default function ProductDetail() {
                     </div>
                     <p className="text-xs text-stone-500">{rev.comment}</p>
                   </div>
-                ))}
+                )) : <p className="text-sm text-stone-500">No reviews yet.</p>}
               </div>
             </div>
           </div>
