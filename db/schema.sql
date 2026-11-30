@@ -231,6 +231,16 @@ CREATE POLICY "Admin write products" ON public.products FOR ALL USING (public.is
 CREATE POLICY "Public read product_images" ON public.product_images FOR SELECT USING (true);
 CREATE POLICY "Admin write product_images" ON public.product_images FOR ALL USING (public.is_admin());
 
+-- Product image storage policies. The bucket must already exist as nkeys-products.
+DROP POLICY IF EXISTS "NKEYS product images public read" ON storage.objects;
+DROP POLICY IF EXISTS "NKEYS product images admin insert" ON storage.objects;
+DROP POLICY IF EXISTS "NKEYS product images admin update" ON storage.objects;
+DROP POLICY IF EXISTS "NKEYS product images admin delete" ON storage.objects;
+CREATE POLICY "NKEYS product images public read" ON storage.objects FOR SELECT USING (bucket_id = 'nkeys-products');
+CREATE POLICY "NKEYS product images admin insert" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'nkeys-products' AND public.is_admin());
+CREATE POLICY "NKEYS product images admin update" ON storage.objects FOR UPDATE TO authenticated USING (bucket_id = 'nkeys-products' AND public.is_admin()) WITH CHECK (bucket_id = 'nkeys-products' AND public.is_admin());
+CREATE POLICY "NKEYS product images admin delete" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'nkeys-products' AND public.is_admin());
+
 -- Cart
 CREATE POLICY "Users read cart" ON public.cart FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
 CREATE POLICY "Users write cart" ON public.cart FOR ALL USING (auth.uid() = user_id OR public.is_admin());

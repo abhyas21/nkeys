@@ -64,7 +64,19 @@ export async function uploadProductImages(files, onProgress) {
     }
     return { urls, provider: "supabase", warning: "" };
   } catch (error) {
-    console.warn("Supabase storage upload error, falling back to data URL:", error);
+    console.error("[SUPABASE storage.upload]", {
+      operation: "storage.upload",
+      table: "storage.objects",
+      bucket: SUPABASE_PRODUCT_IMAGE_BUCKET,
+      message: error?.message,
+      code: error?.statusCode || error?.code,
+      details: error?.details,
+      hint: error?.hint,
+      status: error?.status
+    });
+    if (import.meta.env.VITE_DEMO_ADMIN !== "true") {
+      throw new Error(`Image upload failed: ${error?.message || "Supabase Storage rejected the upload."}`);
+    }
     const urls = await Promise.all(
       files.map(
         (file) =>

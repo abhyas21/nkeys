@@ -322,8 +322,8 @@ export default function ProductsManager() {
       handleCancelEdit();
       await loadData();
     } catch (err) {
-      console.error("Error saving product:", err);
-      if (addToast) addToast("Failed to save product. Please try again.");
+      console.error("[PRODUCT SAVE]", { operation: err.operation || (editingProduct ? "products.update" : "products.insert"), table: err.table || "products", message: err.message, code: err.code, details: err.details, hint: err.hint, status: err.status, error: err });
+      if (addToast) addToast(err.message || "Failed to save product. Check the browser console for the Supabase operation details.");
     } finally {
       setSubmitting(false);
     }

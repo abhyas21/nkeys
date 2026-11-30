@@ -8,6 +8,14 @@ const demoKey = "nkeys-demo-products";
 const demoCategoriesKey = "nkeys-demo-categories";
 const deletedKey = "nkeys-deleted-products";
 
+function withOperationError(error, operation, table) {
+  const details = [error?.message, error?.code && `code=${error.code}`, error?.details, error?.hint].filter(Boolean).join(" | ");
+  console.error(`[SUPABASE ${operation}]`, { operation, table, message: error?.message, code: error?.code, details: error?.details, hint: error?.hint, status: error?.status, error });
+  const wrapped = new Error(`${operation} failed${details ? `: ${details}` : ": unknown Supabase error"}`);
+  Object.assign(wrapped, { cause: error, operation, table, code: error?.code, details: error?.details, hint: error?.hint, status: error?.status });
+  return wrapped;
+}
+
 const readDeleted = () => {
   try {
     return new Set(JSON.parse(localStorage.getItem(deletedKey) || "[]"));
@@ -249,7 +257,7 @@ export async function createProduct(product) {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "create", product: cleanProduct } }));
   }
 
-  if (supabaseError && !demoMode) throw supabaseError;
+  if (supabaseError && !demoMode) throw withOperationError(supabaseError, "products.insert", "products");
 
   return savedData || cleanProduct;
 }
@@ -325,7 +333,7 @@ export async function updateProduct(id, product) {
     window.dispatchEvent(new CustomEvent("products-updated", { detail: { action: "update", id } }));
   }
 
-  if (supabaseError && !updatedData && !demoMode) throw supabaseError;
+  if (supabaseError && !updatedData && !demoMode) throw withOperationError(supabaseError, "products.update", "products");
 
   return updatedData || { id, ...cleanProduct };
 }
@@ -366,6 +374,9 @@ export async function replaceProductImages(productId, imageUrls) {
   clearCache();
   const urls = (Array.isArray(imageUrls) ? imageUrls : []).filter(Boolean);
 
+  // An empty edit must preserve existing images. It must not issue an RLS-protected delete.
+  if (urls.length === 0) return [];
+
   if (demoMode) {
     try {
       const products = readDemo(demoKey, []);
@@ -388,7 +399,7 @@ export async function replaceProductImages(productId, imageUrls) {
     }
   } catch (err) {
     console.warn("Supabase product_images insert notice:", err);
-    if (!demoMode) throw err;
+    if (!demoMode) throw withOperationError(err, "product_images.replace", "product_images");
   }
 
   return urls;

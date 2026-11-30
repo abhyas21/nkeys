@@ -8,6 +8,7 @@ const fetchWithTimeout = (promise, ms = 2500) =>
   ]);
 
 export async function signUp({ email, password, name, phone, role = "customer" }) {
+  const demoMode = import.meta.env.VITE_DEMO_ADMIN === "true";
   try {
     const res = await fetchWithTimeout(
       supabase.auth.signUp({
@@ -22,6 +23,7 @@ export async function signUp({ email, password, name, phone, role = "customer" }
     console.warn("Supabase signUp error/timeout:", err);
   }
 
+  if (!demoMode) throw new Error("Supabase sign-up failed. Please check the account details and Supabase configuration.");
   const demoUser = {
     id: `user-${Date.now()}`,
     email: email.trim(),
@@ -33,6 +35,8 @@ export async function signUp({ email, password, name, phone, role = "customer" }
 
 export async function signIn({ email, password }) {
   const cleanEmail = (email || "").trim();
+  const demoMode = import.meta.env.VITE_DEMO_ADMIN === "true";
+  let lastError = null;
 
   // 1. Try standard Supabase authentication with 2.5s timeout
   try {
@@ -41,8 +45,14 @@ export async function signIn({ email, password }) {
       2500
     );
     if (!res?.error && res?.data?.user) return res.data;
+    lastError = res?.error || null;
   } catch (err) {
     console.warn("Supabase signInWithPassword fast check failed:", err);
+  }
+
+  // 2. Try auto signup only in explicitly enabled demo mode.
+  if (!demoMode) {
+    throw new Error(lastError?.message || "Supabase sign-in failed. Please verify the email, password, and project configuration.");
   }
 
   // 2. Try auto signup if account was not created in Supabase Auth table

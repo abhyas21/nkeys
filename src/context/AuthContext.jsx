@@ -42,7 +42,7 @@ export function AuthProvider({ children }) {
           }
         } else {
           // Check local demo session fallback
-          const localDemoUser = JSON.parse(localStorage.getItem("nkeys-demo-user") || "null");
+          const localDemoUser = import.meta.env.VITE_DEMO_ADMIN === "true" ? JSON.parse(localStorage.getItem("nkeys-demo-user") || "null") : null;
           if (localDemoUser && isMounted) {
             setUser(localDemoUser);
             setProfile({
@@ -90,7 +90,7 @@ export function AuthProvider({ children }) {
           if (isMounted) setProfile(fallbackProf);
         }
       } else {
-        const localDemoUser = JSON.parse(localStorage.getItem("nkeys-demo-user") || "null");
+        const localDemoUser = import.meta.env.VITE_DEMO_ADMIN === "true" ? JSON.parse(localStorage.getItem("nkeys-demo-user") || "null") : null;
         if (localDemoUser && isMounted) {
           setUser(localDemoUser);
           setProfile({
